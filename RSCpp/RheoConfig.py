@@ -13,8 +13,12 @@ RC_INTSUFFIX_POS = 'POS'
 RC_INTSUFFIX_NEG = 'NEG'
 RC_INTTYPES = {}
 
-def BuildSweep(minval, maxval, ppd, sort_type):
-    numvals = int(np.ceil(ppd * np.log10(maxval / minval)) + 1)
+def BuildSweep(minval, maxval, ppd, sort_type, duplicate_return=False):
+    if minval > maxval:
+        tmp = minval
+        minval = maxval
+        maxval = tmp
+    numvals = int(np.ceil(ppd * np.log10(maxval / minval))+1)
     unique_vals = []
     for i in range(numvals):
         unique_vals.append(minval * np.power(10, i * 1.0 / ppd))
@@ -22,9 +26,15 @@ def BuildSweep(minval, maxval, ppd, sort_type):
     if (sort_type == 'ASC' or sort_type == 'ASCDESC'):
         res += unique_vals
     if (sort_type == 'DESC' or  sort_type == 'ASCDESC' or sort_type == 'DESCASC'):
-        res += unique_vals[::-1]
+        if sort_type == 'ASCDESC' and not duplicate_return:
+            res += unique_vals[:-1][::-1]
+        else:
+            res += unique_vals[::-1]
     if (sort_type == 'DESCASC'):
-        res += unique_vals
+        if duplicate_return:
+            res += unique_vals
+        else:
+            res += unique_vals[1:]
     return res
 
 def GetIntervalFilenames(int_list, froot, hide_disabled=True):

@@ -8,17 +8,24 @@ from RSCpp import FTrheo as ft
 from RSCpp import IOfuncs as iof
 from RSCpp import SharedFunctions as sf
 
+COLS_AX0 = (2, 3)
+COLS_AX1 = (4, 5)
+
 def proc_file(fpath, explog_data, rep_len=None, anal_type='read', anal_params={}, usecols=None, decimate=0):
     logging.debug('Now processing file ' + fpath)
     find_params = iof.find_file_params(fpath, explog_data, rep_len=rep_len)
     #logging.debug('proc_file procedure extracted parameters file {0}: {1}'.format(fpath, find_params))
     if find_params is not None:
         if usecols is None:
-            if int(find_params['Axis'])==1:
-                cur_straincol, cur_osrstrain_col = 5, 2
-            else:
-                cur_straincol, cur_osrstrain_col = 2, 5
-            usecols=(1, cur_straincol, 6)
+            cur_axis = int(find_params['Axis'])
+            if cur_axis==1:
+                cur_straincol, cur_forcecol = COLS_AX1
+            else: 
+                cur_straincol, cur_forcecol = COLS_AX0
+            logging.debug('Using file columns for AX{0}: {1} for strain, {2} for stress'.format(cur_axis, cur_straincol, cur_forcecol))
+            usecols=(1, cur_straincol, cur_forcecol)
+        else:
+            logging.debug('Using user-defined file columns: {0} for strain, {1} for stress'.format(cur_straincol, cur_forcecol))
         if anal_type in ['read', 'plot', 'flowcurve', 'avgperiod']:
             t, strain, stress = iof.ReadRheoData(fpath, usecols=usecols, unpack=True, decimate=decimate)
             if 'print_fnames' in anal_params:
