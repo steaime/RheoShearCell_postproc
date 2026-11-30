@@ -29,9 +29,11 @@ def add_default_params(params):
                F_scale if the reading is opposite to the stress.
     x_scale :  factor converting positions into strain units: strain = (position - x_offset) * x_scale
     F_offset, x_offset, F_units, x_units : see above (units are used for labels only)
+    Window :   window for the FT and OSR analyses (see FTrheo.FTrheo); None for no window
     """
     if params is None:
         params = {}
+    params.setdefault('Window', ft.WINDOW_DEFAULT)
     params.setdefault('F_scale', None)
     params.setdefault('x_scale', 1.0)
     params.setdefault('F_offset', 0.0)
@@ -136,7 +138,8 @@ def proc_file(fpath, explog_data, rep_len=None, anal_type='read', anal_params=No
             nperiods = anal_params.get('nperiods')
             tres_nint = anal_params.get('Tres_Nint', 1)
             scale_kw = {'F_scale': _force_scale(anal_params), 'x_scale': anal_params['x_scale'],
-                        'F_units': anal_params['F_units'], 'x_units': anal_params['x_units']}
+                        'F_units': anal_params['F_units'], 'x_units': anal_params['x_units'],
+                        'Window': anal_params['Window']}
             OSR_period, ORS_amp = None, None
             if 'OSRparams' in anal_params:
                 if anal_params['OSRparams'] is not None:

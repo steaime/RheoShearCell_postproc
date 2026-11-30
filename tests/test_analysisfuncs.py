@@ -137,13 +137,22 @@ class TestBatchProcess(unittest.TestCase):
         self.assertAlmostEqual(res[0, af.FT_RESULT_COLUMNS.index('G_phase')], np.angle(G_A), places=6)
 
     def test_nperiods_per_file(self):
-        params = {'F_scale': C_FORCE}
+        # without window, so that the two halves of the 40 s file weigh exactly the same
+        params = {'F_scale': C_FORCE, 'Window': None}
         G = self.ft(filter_name='OscillY', anal_params=params)
-        self.assertEqual(params, {'F_scale': C_FORCE})
+        self.assertEqual(params, {'F_scale': C_FORCE, 'Window': None})
         self.assertAlmostEqual(G[0], G_A, places=6)
         # 40 s file: 18 periods from t = 2 s, half of them at G_A and half at G_B
         # (with the 8 periods of the first file, it would be G_A)
         self.assertAlmostEqual(G[1], (G_A + G_B) / 2, places=6)
+
+    def test_window_parameter(self):
+        for window in (None, 'blackmanharris', 'hann'):
+            G = self.ft(filter_name='01_', anal_params={'F_scale': C_FORCE, 'Window': window})
+            self.assertAlmostEqual(G[0], G_A, places=6)
+        # a time-varying modulus is averaged with the window weights: still between G_A and G_B
+        G = self.ft(filter_name='02_', anal_params={'F_scale': C_FORCE})
+        self.assertTrue(G_A.real < G[0].real < G_B.real)
 
     def test_osr_uses_orthogonal_axis(self):
         osr = [x.OSR for x in self.prot.UnpackedIntervals()]
