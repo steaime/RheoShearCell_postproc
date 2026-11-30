@@ -6,12 +6,12 @@ import logging
 from RSCpp import IOfuncs as iof
 from RSCpp import RheoCorr as rhc
 
-def CalcTimeDependentModuli(fname, Period=1.0, StartTime=0.25, StepTime=0.25, AnalyzePeriods=1, Duration=None, verbose=0, usecols=(1,2,6), **loadtxt_kwargs):
+def CalcTimeDependentModuli(fname, Period=1.0, StartTime=0.25, StepTime=0.25, AnalyzePeriods=1, Duration=None, verbose=0, usecols=(1,2,6), F_scale=1.0, x_scale=1.0, F_units='N', x_units='mm', **loadtxt_kwargs):
     if StepTime==0:
         return FTanalysisRheology(fname, Period=Period, StartTime=StartTime, AnalyzePeriods=AnalyzePeriods, verbose=verbose, usecols=usecols, **loadtxt_kwargs)
     else:
         if Duration is None:
-            t_list, x_list, f_list = iof.ReadRheoData(fname, usecols, unpack=True, **loadtxt_kwargs)
+            t_list, _, _ = iof.ReadRheoData(fname, usecols, unpack=True, **loadtxt_kwargs)
             Duration = (t_list[-1]-t_list[0])/1000
         Dur_periods = Duration/Period
         npoints = int(np.floor((Dur_periods-AnalyzePeriods-StartTime)/StepTime))
@@ -19,7 +19,8 @@ def CalcTimeDependentModuli(fname, Period=1.0, StartTime=0.25, StepTime=0.25, An
             res = np.empty((npoints, 3), dtype=float)
             for i in range(npoints):
                 curt_periods = StartTime+i*StepTime
-                G, _ =  FTanalysisRheology(fname, Period=Period, StartTime=curt_periods, AnalyzePeriods=AnalyzePeriods, FreqRecord=None, ForceCorrection=None, HigherHarmonics=0, verbose=verbose, usecols=usecols, **loadtxt_kwargs)
+                G, _ =  FTanalysisRheology(fname, Period=Period, StartTime=curt_periods, AnalyzePeriods=AnalyzePeriods, FreqRecord=None, ForceCorrection=None, HigherHarmonics=0, verbose=verbose, usecols=usecols, 
+                                           F_scale=F_scale, x_scale=x_scale, F_units=F_units, x_units=x_units, **loadtxt_kwargs)
                 res[i] = (curt_periods*Period, np.real(G), np.imag(G))
             return res
         else:
@@ -36,18 +37,19 @@ Parameters:
 - FreqRecord:     int, how many datapoints per second. If none, it will be calculated automatically
 - ForceCorrection:RheoCorr.ForceCorrection or None
 """
-def FTanalysisRheology(fname, Period=1.0, StartTime=1.0, AnalyzePeriods=1, FreqRecord=None, ForceCorrection=None, HigherHarmonics=6, verbose=0, usecols=(1,2,6), **loadtxt_kwargs):
+def FTanalysisRheology(fname, Period=1.0, StartTime=1.0, AnalyzePeriods=1, FreqRecord=None, ForceCorrection=None, HigherHarmonics=6, verbose=0, usecols=(1,2,6), F_scale=1.0, x_scale=1.0, F_units='N', x_units='mm', **loadtxt_kwargs):
     
-    logging.debug('FTanalysisRheology processing file {0}'.format(fname))
+    logging.debug('FTanalysisRheology processing file {0}. Period={1}, tRange=({2}-{3})'.format(fname, Period, StartTime, StartTime+AnalyzePeriods))
 
     # Load information on Rheodiff profiles
     # Also load raw data if different resampled profiles were saved on the same output file.
     t_list, x_list, f_list = iof.ReadRheoData(fname, usecols, unpack=True, **loadtxt_kwargs)
     
-    return FTrheo(t_list, x_list, f_list, Period=Period, StartTime=StartTime, AnalyzePeriods=AnalyzePeriods, FreqRecord=FreqRecord, ForceCorrection=ForceCorrection, HigherHarmonics=HigherHarmonics, verbose=verbose, t_scale=1000.0, fname=fname)
+    return FTrheo(t_list, x_list, f_list, Period=Period, StartTime=StartTime, AnalyzePeriods=AnalyzePeriods, FreqRecord=FreqRecord, ForceCorrection=ForceCorrection, HigherHarmonics=HigherHarmonics, verbose=verbose, t_scale=1000.0, 
+                  F_scale=F_scale, x_scale=x_scale, F_units=F_units, x_units=x_units, fname=fname)
 
 
-def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, FreqRecord=None, ForceCorrection=None, HigherHarmonics=6, StrainControlled=True, verbose=0, t_scale=1.0, fname=None):
+def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, FreqRecord=None, ForceCorrection=None, HigherHarmonics=6, StrainControlled=True, verbose=0, t_scale=1.0, F_scale=1.0, x_scale=1.0, F_units='N', x_units='mm', fname=None):
 
     # Period: Oscillation period, in seconds
     # FreqRecord: How many points per second
@@ -55,6 +57,9 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
 
     if ForceCorrection is not None:
         ForceCorrection.Correct(f_list, x_list, inplace=True)
+
+    f_list *= F_scale
+    x_list *= x_scale
     
     if FreqRecord is None:
         FreqRecord = t_scale / (t_list[1] - t_list[0])
@@ -123,14 +128,15 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
         G_FirstHarm *= ComplexTransform
 
         if verbose>1:
-            print('  F_amp   = ' + str(np.abs(ForceFFT_FirstHarm)) + ' N')
+            k_units = F_units + '/' + x_units
+            print('  F_amp   = ' + str(np.abs(ForceFFT_FirstHarm)) + ' ' + F_units)
             print('  F_phase = ' + str(np.angle(ForceFFT_FirstHarm)) + ' rad')
-            print('  x_amp   = ' + str(np.abs(PositionFFT_FirstHarm)) + ' mm')
+            print('  x_amp   = ' + str(np.abs(PositionFFT_FirstHarm)) + ' ' + x_units)
             print('  x_phase = ' + str(np.angle(PositionFFT_FirstHarm)) + ' rad')
-            print('  k_amp   = ' + str(np.abs(G_FirstHarm)) + ' N/mm')
+            print('  k_amp   = ' + str(np.abs(G_FirstHarm)) + ' ' + k_units)
             print('  k_phase = ' + str(np.angle(G_FirstHarm)) + ' rad')
-            print('  k_real  = ' + str(np.real(G_FirstHarm)) + ' N/mm')
-            print('  k_imag  = ' + str(np.imag(G_FirstHarm)) + ' N/mm')
+            print('  k_real  = ' + str(np.real(G_FirstHarm)) + ' ' + k_units)
+            print('  k_imag  = ' + str(np.imag(G_FirstHarm)) + ' ' + k_units)
             print('  tandelta= ' + str(np.tan(np.angle(G_FirstHarm))))
 
         return G_FirstHarm, {'F': ForceFFT_FirstHarm, 'x': PositionFFT_FirstHarm, 

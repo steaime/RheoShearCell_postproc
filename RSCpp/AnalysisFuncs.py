@@ -11,6 +11,22 @@ from RSCpp import SharedFunctions as sf
 COLS_AX0 = (2, 3)
 COLS_AX1 = (4, 5)
 
+def add_default_params(params):
+    return_params = params
+    if 'F_scale' not in return_params:
+        return_params['F_scale'] = 1.0
+    if 'x_scale' not in return_params:
+        return_params['x_scale']=1.0
+    if 'F_offset' not in return_params:
+        return_params['F_offset'] = 0.0
+    if 'x_offset' not in return_params:
+        return_params['x_offset'] = 0.0
+    if 'F_units' not in return_params:
+        return_params['F_units']='N'
+    if 'x_units' not in return_params:
+        return_params['x_units']='mm'
+    return return_params
+
 def proc_file(fpath, explog_data, rep_len=None, anal_type='read', anal_params={}, usecols=None, decimate=0):
     logging.debug('Now processing file ' + fpath)
     find_params = iof.find_file_params(fpath, explog_data, rep_len=rep_len)
@@ -26,8 +42,11 @@ def proc_file(fpath, explog_data, rep_len=None, anal_type='read', anal_params={}
             usecols=(1, cur_straincol, cur_forcecol)
         else:
             logging.debug('Using user-defined file columns: {0} for strain, {1} for stress'.format(cur_straincol, cur_forcecol))
+        anal_params = add_default_params(anal_params)
         if anal_type in ['read', 'plot', 'flowcurve', 'avgperiod']:
             t, strain, stress = iof.ReadRheoData(fpath, usecols=usecols, unpack=True, decimate=decimate)
+            strain = (strain - anal_params['x_offset']) * anal_params['x_scale']
+            stress = (stress - anal_params['F_offset']) * anal_params['F_scale']
             if 'print_fnames' in anal_params:
                 if anal_params['print_fnames']:
                     print(os.path.basename(fpath))
@@ -105,10 +124,12 @@ def proc_file(fpath, explog_data, rep_len=None, anal_type='read', anal_params={}
                 if 'nperiods' not in anal_params:
                     anal_params['nperiods'] = int(int_duration/int_period - 2)
                 G, opt = ft.FTanalysisRheology(fpath, Period=int_period, AnalyzePeriods=anal_params['nperiods'], 
-                                             FreqRecord=None, usecols=(1,cur_straincol,6))
+                                             FreqRecord=None, usecols=usecols, F_scale=anal_params['F_scale'], x_scale=anal_params['x_scale'], 
+                                             F_units=anal_params['F_units'], x_units=anal_params['x_units'])
                 if 'Tres_Step' in anal_params:
                     tres_res = ft.CalcTimeDependentModuli(fpath, Period=int_period, StepTime=anal_params['Tres_Step'], 
-                                                      AnalyzePeriods=anal_params['Tres_Nint'], Duration=int_duration, usecols=(1,cur_straincol,6))
+                                                      AnalyzePeriods=anal_params['Tres_Nint'], Duration=int_duration, usecols=usecols, 
+                                                      F_scale=anal_params['F_scale'], x_scale=anal_params['x_scale'], F_units=anal_params['F_units'], x_units=anal_params['x_units'])
                     
             else:
                 logging.debug('OSR analysis')
@@ -121,16 +142,19 @@ def proc_file(fpath, explog_data, rep_len=None, anal_type='read', anal_params={}
                     else:
                         logging.debug('Number of periods manually set to {0} (OSR period: {1:.1f}ms)'.format(anal_params['nperiods'], OSR_period))
                     G, opt = ft.FTanalysisRheology(fpath, Period=OSR_period, AnalyzePeriods=anal_params['nperiods'], 
-                                                 FreqRecord=None, usecols=(1,cur_osrstrain_col,6))
+                                                 FreqRecord=None, usecols=usecols, F_scale=anal_params['F_scale'], x_scale=anal_params['x_scale'], 
+                                                 F_units=anal_params['F_units'], x_units=anal_params['x_units'])
                     if 'Tres_Step' in anal_params:
                         tres_res = ft.CalcTimeDependentModuli(fpath, Period=OSR_period, StepTime=anal_params['Tres_Step'], 
-                                                           AnalyzePeriods=anal_params['Tres_Nint'], Duration=int_duration, usecols=(1,cur_osrstrain_col,6))
+                                                           AnalyzePeriods=anal_params['Tres_Nint'], Duration=int_duration, usecols=usecols,
+                                                           F_scale=anal_params['F_scale'], x_scale=anal_params['x_scale'], F_units=anal_params['F_units'], x_units=anal_params['x_units'])
                 else:
                     logging.debug('OSR_period needed for analysis of file ' + fpath)
                     opt = None
             if tres_res is not None:
                 tres_fpath = sf.AddSuffixToPath(fpath, '_tres' + anal_type)
-                np.savetxt(tres_fpath, tres_res, delimiter='\t', header='t[s]\tGp\tGs')
+                G_units = anal_params['F_units'] + '/' + anal_params['x_units']
+                np.savetxt(tres_fpath, tres_res, delimiter='\t', header='t[s]\tGp[{0}]\tGs[{0}]'.format(G_units))
             if opt is not None:
                 opt['OSR_Amp'] = ORS_amp
                 opt['OSR_Period'] = OSR_period
@@ -180,7 +204,7 @@ def proc_files(fpath_list, explog_data, filter_type=None, exclude_type=None, fil
         else:
             logging.warn('Impossible to auto-detect suffix length')
     res = []
-    anal_params = anal_params
+    anal_params = add_default_params(anal_params)
     proc_count = 0
     if anal_type=='plot':
         cycle_num = int(proc_files(fpath_list, explog_data, filter_type=filter_type, filter_axis=filter_axis, filter_name=filter_name, rep_len=rep_len, anal_type='count', max_num=max_num, usecols=usecols))
@@ -198,16 +222,16 @@ def proc_files(fpath_list, explog_data, filter_type=None, exclude_type=None, fil
             ax2 = ax.twinx()
             ax2.set_prop_cycle(color=plt.cm.summer(np.linspace(0,1,cycle_num)))
             ax.set_xlabel('time [s]')
-            ax.set_ylabel('displacement [mm]')
-            ax2.set_ylabel('force [N]')
+            ax.set_ylabel('strain [{0}]'.format(anal_params['x_units']))
+            ax2.set_ylabel('stress [{0}]'.format(anal_params['F_units']))
             anal_params['ax'] = [ax, ax2]
         elif anal_params['plot_type'] == 'stressstrain':
-            ax.set_xlabel('displacement [mm]')
-            ax.set_ylabel('force [N]')
+            ax.set_xlabel('strain [{0}]'.format(anal_params['x_units']))
+            ax.set_ylabel('stress [{0}]'.format(anal_params['F_units']))
             anal_params['ax'] = ax
         elif anal_params['plot_type'] == 'stressrelax':
             ax.set_xlabel('time [s]')
-            ax.set_ylabel('force [N]')
+            ax.set_ylabel('stress [{0}]'.format(anal_params['F_units']))
             ax.set_xscale('log')
             anal_params['ax'] = ax
     for i in range(len(fpath_list)):

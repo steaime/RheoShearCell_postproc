@@ -18,7 +18,7 @@ def BuildSweep(minval, maxval, ppd, sort_type, duplicate_return=False):
         tmp = minval
         minval = maxval
         maxval = tmp
-    numvals = int(np.ceil(ppd * np.log10(maxval / minval))+1)
+    numvals = int(np.floor(ppd * np.log10(maxval / minval))+1)
     unique_vals = []
     for i in range(numvals):
         unique_vals.append(minval * np.power(10, i * 1.0 / ppd))
@@ -202,7 +202,20 @@ class RheoProtocol():
             else:
                 return str(self.explogdata)
         else:
-            logging.error('No explog DataFrame loaded') 
+            logging.error('No explog DataFrame loaded')
+
+    def GetAxis(self, row_index):
+        if self.explogdata is None:
+            self.LoadExpLog()
+        if self.explogdata is None:
+            logging.error('No explog DataFrame loaded')
+            return -1
+        else:
+            if row_index < len(self.explogdata):
+                return int(self.explogdata['Axis'][row_index])
+            else:
+                logging.error('Row index {0} out of bounds for explog DataFrame with {1} intervals'.format(row_index, len(self.explogdata)))
+                return -1
 
     def ReadRheoData(self, row_index, usecols=(1,2,6), unpack=True, loadtxt_kwargs={}, decimate=1):
         if self.explogdata is None:
@@ -216,7 +229,7 @@ class RheoProtocol():
                 else:
                     logging.error('Row index {0} of explog DataFrame has no valid FilePath associated ({1})'.format(row_index, self.explogdata['FilePath'][row_index]))
             else:
-                raise logging.error('Row index {0} out of bounds for explog DataFrame with {1} intervals'.format(row_index, len(self.explogdata)))
+                logging.error('Row index {0} out of bounds for explog DataFrame with {1} intervals'.format(row_index, len(self.explogdata)))
     
     def ReadRheoData_Multi(self, row_list=None, name_contains=None, append=True, usecols=(1,2,6), unpack=True, reset_time=True, loadtxt_kwargs={}, decimate=1):
         if row_list is None:
@@ -355,7 +368,7 @@ class RheoProtocol():
                             cur_maxx = config.getfloat(strsec, 'MaxStrain', fallback=0.0)
                             cur_rampt = config.getfloat(strsec, 'RampTime', fallback=-1.0)
                             cur_rect = config.getfloat(strsec, 'RecoveryTime', fallback=0.0)
-                            cur_revafter = config.getboolean(strsec, 'ReverseAfter', fallback=1)
+                            cur_revafter = config.getboolean(strsec, 'ReverseAfter', fallback=0)
                             self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, OSR=cur_osr, namebase=cur_name, amplitude=cur_amp, 
                                                                duration=cur_dur, steptime=cur_stept, rectime=cur_rect, twoways=cur_revafter, reptimes=cur_reptimes, namesuffix=cur_namesuff))
 
@@ -608,7 +621,7 @@ class RheoInterval():
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name, 
                                                 amplitude=self.amplitude, period=self.period, reptimes=1, namesuffix=self.suffix))
         elif (self.type == 'SWEEP_FREQ'):
-            all_freq = BuildSweep(self.minfreq, self.maxfreq, self.ppd, self.sort)
+            all_freq = BuildSweep(self.minfreq, self.maxfreq, self.ppd, self.sort, duplicate_return=False)
             for j in range(self.reptimes):
                 for i in range(len(all_freq)):
                     cur_freq = all_freq[i]
@@ -616,7 +629,12 @@ class RheoInterval():
                     res.append(RheoInterval('OSCILL_POS', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + fext, amplitude=self.amplitude, period=cur_period, offset=self.offset, reptimes=1, namesuffix=self.suffix))
         elif (self.type == 'SWEEP_STRAIN'):
             cur_period = 2*np.pi/self.freq
-            all_amp = BuildSweep(self.minamp, self.maxamp, self.ppd, self.sort)
+            if self.sort=='DESCASC':
+                duplicate_return=False
+            else:
+                duplicate_return=True
+            all_amp = BuildSweep(self.minamp, self.maxamp, self.ppd, self.sort, duplicate_return=duplicate_return)
+            logging.info('Unpacking strain sweep interval {0}: {1} amplitudes ({2} to {3}, {4} PPD, sorted {5}), repeated {6} times, duplicate_return={7}'.format(self.namebase, len(all_amp), self.minamp, self.maxamp, self.ppd, self.sort, self.reptimes, duplicate_return))
             for j in range(self.reptimes):
                 for i in range(len(all_amp)):
                     cur_amp = all_amp[i]
@@ -665,13 +683,17 @@ class RheoInterval():
                 else:
                     cur_fname = self.namebase
                 cur_fname_asc = cur_fname
-                if self.twoways:
+                if self.twoways or self.naming_version >= 202606:
+                    print('Adding suffix')
                     cur_fname_asc += '_'+RC_INTSUFFIX_POS
+                else:
+                    print('Not adding suffix')
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname_asc+self.suffix+fext, amplitude=self.amplitude, duration=self.duration, 
                                         steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1, namesuffix=self.suffix))
                 if self.twoways:
                     res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_NEG+self.suffix+fext, amplitude=self.amplitude, 
                                             duration=self.duration, steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1, namesuffix=self.suffix))
+
         elif (self.type == 'SWEEP_RATE'):
             all_rates = BuildSweep(self.minrate, self.maxrate, self.ppd, self.sort)
             for j in range(self.reptimes):
