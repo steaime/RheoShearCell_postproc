@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "RheoShearCell-postproc"
+dynamic = ["version"]
+description = "Post-processing of rheology data recorded with the 2D shear cell (Rheo-DLS / Rheo-SALS)"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "Stefano Aime"}]
+requires-python = ">=3.8"
+dependencies = ["numpy", "scipy", "pandas", "matplotlib"]
+
+[project.urls]
+Repository = "https://github.com/steaime/RheoShearCell_postproc"
+
+[tool.setuptools]
+packages = ["RSCpp"]
+
+[tool.setuptools.dynamic]
+version = {attr = "RSCpp.__version__"}
