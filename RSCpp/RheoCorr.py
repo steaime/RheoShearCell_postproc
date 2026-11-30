@@ -38,6 +38,7 @@ def LoadForceCalib(FilePath, FitMethod='spline', FitParam=None, return_raw=False
             read_max_rows = row_range[1] - row_range[0]
         off, f = np.loadtxt(FilePath, skiprows=row_range[0], usecols=use_cols, unpack=True, max_rows=read_max_rows)
         if x_range is not None:
+            x_range = list(x_range)
             if x_range[0] is None:
                 x_range[0] = np.min(off)-1
             if x_range[1] is None:
@@ -50,6 +51,8 @@ def LoadForceCalib(FilePath, FitMethod='spline', FitParam=None, return_raw=False
             if FitParam is None:
                 FitParam = 3
             fitres = np.poly1d(np.polyfit(off, f, FitParam))
+        else:
+            raise ValueError('Unknown FitMethod "{0}": use "spline" or "poly"'.format(FitMethod))
         if return_raw:
             return fitres, [off, f]
         else:
