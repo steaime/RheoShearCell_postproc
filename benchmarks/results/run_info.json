@@ -1,9 +1,9 @@
 {
-  "date": "2026-11-30T15:34:09",
+  "date": "2026-11-30T16:08:58",
   "host": "MMC-rheoDLS",
   "python": "3.9.17 (main, Jul  5 2023, 21:22:06) [MSC v.1916 64 bit (AMD64)]",
   "RSCpp": "0.1.0",
-  "commit": "c51d33e 2026-11-30 FTrheo: optional window against drift (default Blackman-Harris), with safeguards",
+  "commit": "ed06d97 2026-11-30 FTrheo: Window=None by default, Window='auto', drift check on every analysis",
   "numpy": "1.25.0",
   "parameters": {
     "P": 50,
@@ -51,8 +51,9 @@
       "none",
       "blackmanharris",
       "hann",
+      "auto",
       "detrend"
     ]
   },
-  "runtime_s": 58.0
+  "runtime_s": 568.5
 }

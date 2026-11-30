@@ -40,11 +40,32 @@ Signal: strain-controlled sinusoid, 50 points per period, |G*| = 1, tan δ = 0.1
 
 ## What FTrheo does with this
 
-- The window is not applied (with a `WindowWarning`) when N ≤ K, where K is the number of bins over which
-  the window spreads a harmonic (3 for Blackman-Harris, 1 for Hann): below that, the first harmonic would
-  mix with the mean and the other harmonics.
-- From N ≥ 2(K+1) (8 periods for Blackman-Harris), `FTrheo` also computes G* without window and measures
-  the noise in the bins between harmonics (`opt['WindowDiagnostics']`). If the two results differ by less
-  than twice what noise alone would give, no drift is detected and a `WindowWarning` says that the window
-  only adds noise.
-- Real data from the 2D shear cell: see `Fred/results/windowing` in the DSH_analyses repository.
+- Default `Window=None`: no window, results identical to earlier versions.
+- A window is not applied (with a `WindowWarning`) when N ≤ K, where K is the number of bins over which
+  it spreads a harmonic (3 for Blackman-Harris, 1 for Hann): below that, the first harmonic would mix with
+  the mean and the other harmonics.
+- **Drift check** (`FTrheo.DriftDiagnostics`, run on every analysis, result in `opt['DriftDiagnostics']`):
+  stress and strain over the analyzed periods are fitted by least squares with harmonics of the period
+  (up to 10) plus a quadratic drift. The fitted drift, put through the transform with each strategy (no
+  window, Hann, Blackman-Harris), gives the bias that strategy would leave; the fit residual gives the noise
+  per sample σ, hence the noise on G*, 2σ/√L × √ENBW for L points. Expected error = √(bias² + noise²).
+- `Window='auto'` uses the strategy with the smallest expected error if it beats no window by a factor
+  1.25 (`WINDOW_GAIN_THRESHOLD`), otherwise no window.
+- `WindowWarning`s: with `Window=None`, when `'auto'` would use a window (or, on a single period, when the
+  drift bias exceeds twice the noise); with an explicit window, when no window is expected to be 1.25 times
+  better.
+
+## Window='auto'
+
+`window_auto_map.png`, `window_auto_map_exponential.png`: error of `'auto'` relative to the best of the three
+fixed choices for each case (drift, noise, N), and what it chose.
+
+- With noise (σ ≥ 0.01), `'auto'` is within 1.25 times the best fixed choice in 98–100% of the cases
+  (median 1.00, worst 1.46, near the break-even where all choices are similar). Compared with always using
+  no window it is at worst 10% less accurate and up to 100 times more accurate; compared with always using
+  Blackman-Harris it is 1.35 times more accurate (median) by avoiding the noise penalty when there is no drift.
+- Limitation: with curved (exponential) drift and no noise at all, `'auto'` picks Hann where Blackman-Harris
+  would be 10–30 times more accurate (the quadratic drift model leaves part of the curvature in the
+  residual, which then looks like noise). Even then it is 60–1000 times more accurate than no window.
+
+Real data from the 2D shear cell: see `Fred/results/windowing` in the DSH_analyses repository.
