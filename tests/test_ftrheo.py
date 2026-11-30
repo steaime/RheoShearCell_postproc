@@ -120,15 +120,25 @@ class TestWindow(unittest.TestCase):
         t, x, f = synthetic(nper=20)
         ramp = (t - t[0]) / (t[-1] - t[0])
         G_rect, _ = analyze(t, x + 0.02 * ramp, f + 10 * ramp, AnalyzePeriods=16, Window=None)
-        G_win, _ = analyze(t, x + 0.02 * ramp, f + 10 * ramp, AnalyzePeriods=16)
+        G_win, _ = analyze(t, x + 0.02 * ramp, f + 10 * ramp, AnalyzePeriods=16, Window='blackmanharris')
         self.assertGreater(abs(G_rect / G_TRUE - 1), 1e-2)
         self.assertLess(abs(G_win / G_TRUE - 1), 1e-4)
+
+    def test_default_is_no_window(self):
+        t, x, f = synthetic(nper=20)
+        f = f + abs(G_TRUE * X1) * (t - t[0]) / (t[-1] - t[0])          # with drift
+        G, opt = analyze(t, x, f, AnalyzePeriods=16)
+        self.assertIsNone(opt['Window'])
+        # same arithmetic as before windowing existed
+        i0, i1 = np.searchsorted(t - t[0], [PERIOD * 1000, 17 * PERIOD * 1000], side='right')
+        G_old = ft.AmplitudeSpectrum(f[i0:i1])[16] / ft.AmplitudeSpectrum(x[i0:i1])[16]
+        self.assertEqual(G, G_old)
 
     def test_not_applied_on_few_periods(self):
         t, x, f = synthetic()
         for nper in (1, 2, 3):
             with self.subTest(periods=nper):
-                (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=nper)
+                (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=nper, Window='blackmanharris')
                 self.assertIsNone(opt['Window'])
                 self.assertEqual(len(msgs), 1)
                 self.assertIn('not applied', msgs[0])
@@ -139,36 +149,10 @@ class TestWindow(unittest.TestCase):
         t, x, f = synthetic(nper=12)
         for nper in (4, 7):
             with self.subTest(periods=nper):
-                (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=nper)
+                (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=nper, Window='blackmanharris')
                 self.assertEqual(opt['Window'], 'blackmanharris')
-                self.assertEqual(msgs, [])
-                self.assertIsNone(opt['WindowDiagnostics'])   # no bins free of harmonics below 2(K+1) periods
+                self.assertEqual(msgs, [])          # periodic signal without noise: nothing to warn about
                 self.assertAlmostEqual(G, G_TRUE, places=9)
-        _, msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=1, Window=None)
-        self.assertEqual(msgs, [])
-
-    def test_diagnostics(self):
-        t, x, f = synthetic(nper=20)
-        F1 = abs(G_TRUE * X1)
-        noise = 0.05 * F1 * np.random.default_rng(1).standard_normal(len(t))
-        ramp = F1 * (t - t[0]) / (t[-1] - t[0])
-        # periodic signal, no noise: nothing to warn about
-        (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=16)
-        self.assertEqual(msgs, [])
-        self.assertAlmostEqual(opt['WindowDiagnostics']['G_nowindow'], G_TRUE, places=9)
-        # noise without drift: the window only adds noise
-        (G, opt), msgs = window_warnings(analyze, t, x, f + noise, AnalyzePeriods=16)
-        diag = opt['WindowDiagnostics']
-        self.assertFalse(diag['drift_detected'])
-        self.assertEqual(len(msgs), 1)
-        self.assertIn('no drift detected', msgs[0])
-        self.assertAlmostEqual(diag['noise_window'] / diag['noise_nowindow'], np.sqrt(2.0), delta=0.02)
-        # the noise estimate matches the actual error without window within a factor 3
-        self.assertLess(abs(diag['G_nowindow'] / G_TRUE - 1), 3 * diag['noise_nowindow'])
-        # drift (stress changes by its amplitude over 20 periods) and the same noise: window useful
-        (G, opt), msgs = window_warnings(analyze, t, x, f + noise + ramp, AnalyzePeriods=16)
-        self.assertTrue(opt['WindowDiagnostics']['drift_detected'])
-        self.assertEqual(msgs, [])
 
     def test_other_window(self):
         t, x, f = synthetic()
@@ -177,6 +161,73 @@ class TestWindow(unittest.TestCase):
         self.assertAlmostEqual(G, G_TRUE, places=9)
         (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=1, Window='hann')
         self.assertIsNone(opt['Window'])
+
+
+class TestDriftCheck(unittest.TestCase):
+
+    def setUp(self):
+        self.t, self.x, self.f = synthetic(nper=20)
+        F1 = abs(G_TRUE * X1)
+        self.noise = 0.05 * F1 * np.random.default_rng(1).standard_normal(len(self.t))
+        self.ramp = F1 * (self.t - self.t[0]) / (self.t[-1] - self.t[0])   # stress changes by its amplitude in 20 periods
+
+    def run_ft(self, f, **kwargs):
+        params = dict(AnalyzePeriods=16)
+        params.update(kwargs)
+        return window_warnings(analyze, self.t, self.x, f, **params)
+
+    def test_predicted_bias(self):
+        (G, opt), _ = self.run_ft(self.f + self.ramp)
+        diag = opt['DriftDiagnostics']
+        self.assertAlmostEqual(diag['drift_per_period_stress'], 1 / 20, delta=1e-3)
+        self.assertAlmostEqual(diag['bias']['none'], abs(G / G_TRUE - 1), delta=0.02 * abs(G / G_TRUE - 1))
+        self.assertLess(diag['bias']['blackmanharris'], 1e-3 * diag['bias']['none'])
+
+    def test_predicted_noise(self):
+        (G, opt), _ = self.run_ft(self.f + self.noise)
+        diag = opt['DriftDiagnostics']
+        self.assertAlmostEqual(diag['noise_stress'], 0.05, delta=0.005)
+        self.assertLess(abs(G / G_TRUE - 1), 3 * diag['noise']['none'])
+        self.assertAlmostEqual(diag['noise']['blackmanharris'] / diag['noise']['none'], np.sqrt(2.0), delta=0.02)
+
+    def test_no_window_warns_on_drift(self):
+        (G, opt), msgs = self.run_ft(self.f + self.noise + self.ramp)
+        self.assertIsNone(opt['Window'])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('significant drift', msgs[0])
+        for f in (self.f, self.f + self.noise):
+            _, msgs = self.run_ft(f)
+            self.assertEqual(msgs, [])
+
+    def test_no_window_warns_on_one_period(self):
+        t, x, f = synthetic(nper=3)
+        f = f + 2 * abs(G_TRUE * X1) * (t - t[0]) / (t[-1] - t[0])
+        (G, opt), msgs = window_warnings(analyze, t, x, f, AnalyzePeriods=1)
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('no window can be applied', msgs[0])
+
+    def test_auto(self):
+        # noise only: no window
+        (G, opt), msgs = self.run_ft(self.f + self.noise, Window='auto')
+        self.assertIsNone(opt['Window'])
+        self.assertEqual(msgs, [])
+        # drift and noise: a window, closer to the true modulus
+        (G, opt), msgs = self.run_ft(self.f + self.noise + self.ramp, Window='auto')
+        self.assertIn(opt['Window'], ft.WINDOW_AUTO_CANDIDATES)
+        self.assertEqual(msgs, [])
+        G_none, _ = analyze(self.t, self.x, self.f + self.noise + self.ramp, AnalyzePeriods=16)
+        self.assertLess(abs(G / G_TRUE - 1), 0.5 * abs(G_none / G_TRUE - 1))
+        # few periods: only Hann can be applied
+        (G, opt), msgs = self.run_ft(self.f + self.ramp, Window='auto', AnalyzePeriods=3)
+        self.assertEqual(opt['Window'], 'hann')
+
+    def test_explicit_window_warns_without_drift(self):
+        (G, opt), msgs = self.run_ft(self.f + self.noise, Window='blackmanharris')
+        self.assertEqual(opt['Window'], 'blackmanharris')
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('no significant drift', msgs[0])
+        _, msgs = self.run_ft(self.f + self.noise + self.ramp, Window='blackmanharris')
+        self.assertEqual(msgs, [])
 
 
 class TestAmplitudeSpectrum(unittest.TestCase):

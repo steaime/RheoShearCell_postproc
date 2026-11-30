@@ -7,19 +7,27 @@ from scipy import signal as spsig
 
 from RSCpp import IOfuncs as iof
 
-# Window applied before the Fourier transform (see FTrheo). None: no window (rectangular).
-WINDOW_DEFAULT = 'blackmanharris'
+# Window applied before the Fourier transform (see FTrheo): None (no window, the default),
+# 'auto' (chosen from a drift check), or a name accepted by scipy.signal.get_window.
+WINDOW_DEFAULT = None
+# Windows considered by Window='auto'
+WINDOW_AUTO_CANDIDATES = ('hann', 'blackmanharris')
+# A window (or no window) is recommended when its expected error on G* is at least this factor smaller
+WINDOW_GAIN_THRESHOLD = 1.25
 # A window spreads each harmonic over +/-K DFT bins; K is the last bin where the window spectrum
 # exceeds WINDOW_LEAKAGE_TOL times its peak (K = 3 for Blackman-Harris, 1 for Hann).
 WINDOW_LEAKAGE_TOL = 1e-4
-# With a window, the result without window is computed too. If they differ by less than
-# WINDOW_DRIFT_THRESHOLD times the difference expected from noise alone, no drift is detected
-# and a WindowWarning says that the window only adds noise.
-WINDOW_DRIFT_THRESHOLD = 2.0
+# Drift check: the analyzed signals are fitted with harmonics of the period (up to DRIFT_FIT_HARMONICS)
+# plus a polynomial of degree DRIFT_POLY_DEGREE in time (the drift)
+DRIFT_FIT_HARMONICS = 10
+DRIFT_POLY_DEGREE = 2
+# Relative errors below this level are treated as zero (no drift and no noise: nothing to recommend)
+DRIFT_ERROR_FLOOR = 1e-9
 
 
 class WindowWarning(UserWarning):
-    """The window requested for a Fourier analysis was not applied, or was applied in poor conditions."""
+    """Windowing advice: drift that a window would remove, a window that only adds noise,
+    or a window that cannot be applied."""
 
 
 def WindowSamples(window, npoints):
@@ -37,7 +45,7 @@ def WindowHalfWidth(w, tol=WINDOW_LEAKAGE_TOL):
 
 def WindowENBW(w):
     """Equivalent noise bandwidth of a window, in bins: the factor by which it multiplies the variance
-    of white noise in an amplitude estimate (2.0 for Blackman-Harris)."""
+    of white noise in an amplitude estimate (2.0 for Blackman-Harris, 1.5 for Hann)."""
     return len(w) * np.sum(w**2) / np.sum(w)**2
 
 
@@ -46,7 +54,7 @@ def CalcTimeDependentModuli(fname, Period=1.0, StartTime=0.25, StepTime=0.25, An
 
     Returns an array with one row per window: (window start [s], Re(G), Im(G)), or None if
     the data are too short. With StepTime=0, a single window starting at StartTime.
-    Window: see FTrheo (not applied when AnalyzePeriods is too small, e.g. 1 period).
+    Window: see FTrheo.
     """
     t_list, x_list, f_list = iof.ReadRheoData(fname, usecols, unpack=True, **loadtxt_kwargs)
     if t_list is None:
@@ -105,42 +113,124 @@ def AmplitudeSpectrum(y):
     return spec
 
 
-def _choose_window(Window, npoints, NumPeriods):
-    """(window samples, half width K) to apply, or (None, None), with a WindowWarning when the requested window is dropped."""
-    if Window is None:
-        return None, None
-    w = WindowSamples(Window, npoints)
+def _fit_periodic_and_drift(y, NumPeriods):
+    """Least-squares fit of y (one sample per point of the analysis window, NumPeriods periods) with
+    harmonics of the period plus a polynomial in time.
+
+    Returns (drift samples, complex first-harmonic amplitude, noise std per sample), or None if
+    there are too few points per period to fit the first harmonic.
+    """
+    L = len(y)
+    harmonics = int(min(DRIFT_FIT_HARMONICS, np.floor((L / NumPeriods - 1) / 2)))
+    if harmonics < 1 or L <= 2 * harmonics + DRIFT_POLY_DEGREE + 1:
+        return None
+    n = np.arange(L)
+    tau = 2.0 * n / max(L - 1, 1) - 1.0
+    phase = 2 * np.pi * NumPeriods * n / L
+    cols = [tau**d for d in range(DRIFT_POLY_DEGREE + 1)]
+    for h in range(1, harmonics + 1):
+        cols += [np.cos(h * phase), np.sin(h * phase)]
+    A = np.column_stack(cols)
+    coef, *_ = np.linalg.lstsq(A, y, rcond=None)
+    drift = A[:, 1:DRIFT_POLY_DEGREE + 1] @ coef[1:DRIFT_POLY_DEGREE + 1]
+    first = coef[DRIFT_POLY_DEGREE + 1] - 1j * coef[DRIFT_POLY_DEGREE + 2]
+    resid = y - A @ coef
+    noise = np.sqrt(np.sum(resid**2) / max(L - A.shape[1], 1))
+    return drift, first, noise
+
+
+def DriftDiagnostics(x_seg, f_seg, NumPeriods, candidates=WINDOW_AUTO_CANDIDATES):
+    """Expected error on G* = F1/x1 for the analysis of x_seg, f_seg (NumPeriods periods) without window
+    and with each candidate window.
+
+    Both signals are fitted with harmonics of the period plus a quadratic drift (_fit_periodic_and_drift).
+    For each strategy, the bias is the first harmonic that the fitted drift produces through that window
+    (relative to the fitted first harmonic), and the noise is 2 sigma / sqrt(L) * sqrt(ENBW) (relative),
+    from the residual noise sigma per sample. Expected error = sqrt(bias^2 + noise^2).
+
+    Returns None if the fit is not possible, else a dict:
+      'drift_per_period_stress', 'drift_per_period_strain': change of the fitted drift over the window,
+          per period, relative to the first-harmonic amplitude of that signal
+      'noise_stress', 'noise_strain': noise per sample, relative to the first-harmonic amplitude
+      'bias', 'noise', 'error': dicts {strategy: relative value on G*}, strategy 'none' or a window name
+          (windows that cannot be applied on NumPeriods periods are left out)
+      'best': strategy with the smallest expected error
+    """
+    L = len(f_seg)
+    fit_f = _fit_periodic_and_drift(f_seg, NumPeriods)
+    fit_x = _fit_periodic_and_drift(x_seg, NumPeriods)
+    if fit_f is None or fit_x is None:
+        return None
+    drift_f, F1, noise_f = fit_f
+    drift_x, x1, noise_x = fit_x
+    if abs(F1) == 0 or abs(x1) == 0:
+        return None
+    noise_rect = 2.0 / np.sqrt(L) * np.sqrt((noise_f / abs(F1))**2 + (noise_x / abs(x1))**2)
+    res = {'drift_per_period_stress': (drift_f[-1] - drift_f[0]) / NumPeriods / abs(F1),
+           'drift_per_period_strain': (drift_x[-1] - drift_x[0]) / NumPeriods / abs(x1),
+           'noise_stress': noise_f / abs(F1), 'noise_strain': noise_x / abs(x1),
+           'bias': {}, 'noise': {}, 'error': {}}
+    for name in (None,) + tuple(c for c in candidates if c is not None):
+        if name is None:
+            w, enbw = np.ones(L), 1.0
+        else:
+            w = WindowSamples(name, L)
+            if NumPeriods <= WindowHalfWidth(w):
+                continue
+            w = w / np.mean(w)
+            enbw = WindowENBW(w)
+        bias = abs(AmplitudeSpectrum(drift_f * w)[NumPeriods] / F1 - AmplitudeSpectrum(drift_x * w)[NumPeriods] / x1)
+        noise = noise_rect * np.sqrt(enbw)
+        key = 'none' if name is None else name
+        res['bias'][key] = bias
+        res['noise'][key] = noise
+        res['error'][key] = np.sqrt(bias**2 + noise**2 + DRIFT_ERROR_FLOOR**2)
+    res['best'] = min(res['error'], key=res['error'].get)
+    return res
+
+
+def _better_window(diag):
+    """Window expected to reduce the error on G* by at least WINDOW_GAIN_THRESHOLD, or None."""
+    if diag is None:
+        return None
+    best = diag['best']
+    if best != 'none' and diag['error'][best] * WINDOW_GAIN_THRESHOLD <= diag['error']['none']:
+        return best
+    return None
+
+
+def _select_window(Window, x_seg, f_seg, NumPeriods):
+    """Window to apply (name or None) and the drift diagnostics, issuing the WindowWarnings."""
+    candidates = WINDOW_AUTO_CANDIDATES
+    if Window is not None and Window != 'auto' and Window not in candidates:
+        candidates = candidates + (Window,)
+    diag = DriftDiagnostics(x_seg, f_seg, NumPeriods, candidates)
+    better = _better_window(diag)
+    if Window is None or Window == 'auto':
+        if Window is None and better is not None:
+            warnings.warn('FTrheo: significant drift: without window it biases G*; a window ({0}) is expected to '
+                          "reduce the error by at least {1:g} times. Use Window='auto' (see opt['DriftDiagnostics'])."
+                          .format(better, WINDOW_GAIN_THRESHOLD), WindowWarning, stacklevel=3)
+        elif diag is not None and len(diag['error']) == 1 and diag['bias']['none'] > 2 * diag['noise']['none'] \
+                and diag['bias']['none'] > DRIFT_ERROR_FLOOR:
+            warnings.warn('FTrheo: significant drift: without window it biases G*, and no window can be applied on '
+                          "{0} period(s). Analyze at least 2 periods with Window='auto'.".format(NumPeriods),
+                          WindowWarning, stacklevel=3)
+        return (better if Window == 'auto' else None), diag
+    w = WindowSamples(Window, len(f_seg))
     half_width = WindowHalfWidth(w)
     if NumPeriods <= half_width:
         warnings.warn('FTrheo: window {0} not applied to an analysis over {1} period(s): it spreads each harmonic '
                       'over +/-{2} bins, so the first harmonic (bin {1}) would mix with the mean, the drift and the '
                       'other harmonics. Analyze at least {3} periods to use it, or use a narrower window '
-                      "('hann' works from 2 periods).".format(Window, NumPeriods, half_width, half_width+1),
+                      "('hann' works from 2 periods), or Window='auto'.".format(Window, NumPeriods, half_width, half_width+1),
                       WindowWarning, stacklevel=3)
-        return None, None
-    return w, half_width
-
-
-def _window_diagnostics(x_seg, f_seg, PositionFFT, ForceFFT, NumPeriods, half_width, enbw):
-    """Compare the windowed first harmonic with the one without window, against the noise.
-
-    The noise is measured in the windowed spectra, in the bins between harmonics that no harmonic
-    reaches (needs NumPeriods >= 2(K+1)), below the 4th harmonic. Returns None if there are no such bins.
-    Without drift, G*(no window) - G*(window) is noise with rms sqrt(ENBW-1) times the noise without window.
-    """
-    k = np.arange(len(ForceFFT))
-    clean = (k > half_width) & (k < 4 * NumPeriods) & (k % NumPeriods > half_width) & (k % NumPeriods < NumPeriods - half_width)
-    if not np.any(clean):
-        return None
-    G_win = ForceFFT[NumPeriods] / PositionFFT[NumPeriods]
-    G_rect = AmplitudeSpectrum(f_seg)[NumPeriods] / AmplitudeSpectrum(x_seg)[NumPeriods]
-    noise_win = np.sqrt(np.mean(np.abs(ForceFFT[clean])**2) / np.abs(ForceFFT[NumPeriods])**2 +
-                        np.mean(np.abs(PositionFFT[clean])**2) / np.abs(PositionFFT[NumPeriods])**2)
-    noise_rect = noise_win / np.sqrt(enbw)
-    diff = np.abs(G_rect - G_win) / np.abs(G_win)
-    expected = np.sqrt(max(enbw - 1, 0)) * noise_rect
-    return {'G_nowindow': G_rect, 'difference': diff, 'noise_window': noise_win, 'noise_nowindow': noise_rect,
-            'drift_detected': bool(diff > WINDOW_DRIFT_THRESHOLD * expected)}
+        return None, diag
+    if diag is not None and diag['error']['none'] * WINDOW_GAIN_THRESHOLD <= diag['error'][Window]:
+        warnings.warn('FTrheo: no significant drift: window {0} is expected to increase the error on G* '
+                      "(noise x{1:.2f}). Consider Window=None or 'auto' (see opt['DriftDiagnostics'])."
+                      .format(Window, np.sqrt(WindowENBW(w))), WindowWarning, stacklevel=3)
+    return Window, diag
 
 
 def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, FreqRecord=None, ForceCorrection=None, HigherHarmonics=6, StrainControlled=True, verbose=0, t_scale=1.0, F_scale=1.0, x_scale=1.0, F_units='N', x_units='mm', fname=None, Window=WINDOW_DEFAULT):
@@ -157,21 +247,22 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
     HigherHarmonics: number of force harmonics returned in 'Fn' (from harmonic 0)
     t_scale :        number of t_list units per second (1000 for times in ms)
     F_scale, x_scale:factors applied to f_list and x_list (after ForceCorrection)
-    Window :         window multiplied to both signals before the transform, to reduce the leakage of a
-                     drift (non-periodic part of the signals) into the harmonics: any name accepted by
-                     scipy.signal.get_window (default 'blackmanharris'), or None for no window.
-                     The window is periodic over the analyzed points, and spectra are divided by its mean,
-                     so a periodic signal gives the same amplitudes as without window.
-                     A window spreads each harmonic over +/-K bins (K=3 for Blackman-Harris): it is not
-                     applied (WindowWarning) when AnalyzePeriods <= K, e.g. on a single period.
-                     With a window, random noise on the result grows by sqrt(ENBW) (1.42 for
-                     Blackman-Harris), so it pays off only when drift leaks more than noise: without
-                     window, a drift of r times the stress amplitude per period biases G* by about r/pi.
-                     When AnalyzePeriods >= 2(K+1), the result without window is also computed and
-                     compared with the noise measured between harmonics ('WindowDiagnostics'); if the
-                     difference is within noise, a WindowWarning says that the window only adds noise.
-                     A time-varying modulus is averaged with the window weights (more weight to the
-                     center of the analyzed interval).
+    Window :         window multiplied to both signals before the transform, against drift:
+                     - None (default): no window, as in earlier versions;
+                     - 'auto': the strategy (no window, or one of WINDOW_AUTO_CANDIDATES) with the
+                       smallest expected error on G*, if it beats no window by WINDOW_GAIN_THRESHOLD;
+                     - any name accepted by scipy.signal.get_window, e.g. 'blackmanharris', 'hann'.
+                     Without window, a drift of r times the stress amplitude per period biases G* by about
+                     r/pi, however many periods are analyzed. A window removes most of this bias but makes
+                     random noise on G* sqrt(ENBW) times larger (1.42 Blackman-Harris, 1.22 Hann), so it
+                     pays off only when there is drift (see DriftDiagnostics and benchmarks/README.md).
+                     Every analysis runs DriftDiagnostics; a WindowWarning is issued when, without window,
+                     a window would reduce the expected error by WINDOW_GAIN_THRESHOLD, or when the chosen
+                     window would increase it by that factor. A window spreading each harmonic over +/-K
+                     bins (K=3 for Blackman-Harris, 1 for Hann) is not applied on K periods or fewer.
+                     The window is periodic over the analyzed points and normalized to unit mean, so a
+                     periodic signal gives the same amplitudes and phases as without window.
+                     A time-varying modulus is averaged with the window weights.
 
     Returns
     -------
@@ -184,11 +275,7 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
                  is the window-weighted mean
       'fft_dw' : angular frequency step of the spectra
       'Window' : window actually applied (None if none)
-      'WindowDiagnostics' : None, or (window applied on >= 2(K+1) periods) a dict with
-                 'G_nowindow' (G* without window), 'difference' (|G* without - with window| / |G*|),
-                 'noise_window', 'noise_nowindow' (relative rms noise expected on G* with and without
-                 window, measured between harmonics) and 'drift_detected' (difference larger than
-                 WINDOW_DRIFT_THRESHOLD times what noise alone would give)
+      'DriftDiagnostics' : see DriftDiagnostics (None if it could not be computed)
     """
     ManualTimeDelay_sec = 0.0 # Eventually, consider a time delay between force and position readings
 
@@ -227,7 +314,7 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
                  ', PointsPerPeriod={0} (T={1}, {2} fps)'.format(PointsPerPeriod, Period, FreqRecord)
         logging.warning(strerr)
         return np.nan, {'F': np.nan, 'x': np.nan, 'F0': np.nan, 'Fn': [np.nan]*HigherHarmonics,
-                        'F_fft': None, 'x_fft': None, 'fft_dw': np.nan, 'Window': None, 'WindowDiagnostics': None}
+                        'F_fft': None, 'x_fft': None, 'fft_dw': np.nan, 'Window': None, 'DriftDiagnostics': None}
     else:
         smsg = 'FT analysis on {0} datapoints ({8} to {9}): [{5}, {6}, ..., {7}] millisec (period: {1}, record frequency: {2}, {3} periods, {4} points per window)'.format(len(t_list),
                             Period, FreqRecord, NumPeriods, PointsPerWindow, t_list[IndexEdges[0]]-t_list[0], t_list[IndexEdges[0]+1]-t_list[0], t_list[IndexEdges[1]-1]-t_list[0],
@@ -240,21 +327,18 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
         x_seg = x_list[IndexEdges[0]:IndexEdges[1]]
         f_seg = f_list[IndexEdges[0]:IndexEdges[1]]
         AvgForce = np.mean(f_seg)
-        w, half_width = _choose_window(Window, PointsPerWindow, NumPeriods)
-        diagnostics = None
-        if w is None:
+        window_used, diagnostics = _select_window(Window, x_seg, f_seg, NumPeriods)
+        if diagnostics is not None:
+            logging.debug('FTrheo drift check ({0}): expected relative error on G* {1}; window used: {2}'.format(
+                fname, {k: float('{0:.2g}'.format(v)) for k, v in diagnostics['error'].items()}, window_used))
+        if window_used is None:
             PositionFFT = AmplitudeSpectrum(x_seg)
             ForceFFT = AmplitudeSpectrum(f_seg)
         else:
+            w = WindowSamples(window_used, PointsPerWindow)
             w = w / np.mean(w)   # coherent gain 1: a periodic signal keeps its amplitudes
             PositionFFT = AmplitudeSpectrum(x_seg * w)
             ForceFFT = AmplitudeSpectrum(f_seg * w)
-            if NumPeriods < len(PositionFFT):
-                diagnostics = _window_diagnostics(x_seg, f_seg, PositionFFT, ForceFFT, NumPeriods, half_width, WindowENBW(w))
-            if diagnostics is not None and not diagnostics['drift_detected'] and diagnostics['noise_nowindow'] > 1e-6:
-                warnings.warn('FTrheo: no drift detected above the noise: window {0} brings no benefit here and makes '
-                              'the noise on the moduli {1:.2f} times larger. Consider Window=None (see '
-                              "opt['WindowDiagnostics']).".format(Window, np.sqrt(WindowENBW(w))), WindowWarning, stacklevel=2)
 
         # process first harmonic to get moduli
         if NumPeriods < len(PositionFFT):
@@ -293,4 +377,4 @@ def FTrheo(t_list, x_list, f_list, Period=1.0, StartTime=1.0, AnalyzePeriods=1, 
         return G_FirstHarm, {'F': ForceFFT_FirstHarm, 'x': PositionFFT_FirstHarm,
                              'F0': AvgForce, 'Fn': F_HigherHarm, 'F_fft': ForceFFT,
                              'x_fft': PositionFFT, 'fft_dw': 2*np.pi/(Period*NumPeriods),
-                             'Window': None if w is None else Window, 'WindowDiagnostics': diagnostics}
+                             'Window': window_used, 'DriftDiagnostics': diagnostics}

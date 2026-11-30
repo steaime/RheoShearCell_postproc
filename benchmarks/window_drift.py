@@ -8,8 +8,9 @@ Drift (in units of the stress amplitude |F1|), with r the drift per period:
     linear:      r * t / T
     exponential: total change r * N over the analyzed window, relaxing with time constant 0.3 N T
 Noise: white, standard deviation sigma per sample (units of |F1|).
-Methods: FTrheo with Window=None (rectangular, as before), 'blackmanharris', 'hann',
-and, for reference, Window=None after subtracting a linear fit from x and F ('detrend').
+Methods: FTrheo with Window=None (rectangular, as before), 'blackmanharris', 'hann', 'auto'
+(choice from the drift check of each realization), and, for reference, Window=None after
+subtracting a linear fit from x and F ('detrend').
 
 Output (in benchmarks/results): window_drift.csv with the RMS errors over the realizations,
 window_drift_*.png figures, run_info.json.
@@ -43,7 +44,8 @@ REPS = 40
 N_LIST = [1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 64, 128]
 R_LIST = [0, 1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1]      # drift per period / |F1|
 SIGMA_LIST = [0, 0.01, 0.1, 0.3, 1.0]                       # noise per sample / |F1|
-METHODS = ['none', 'blackmanharris', 'hann', 'detrend']
+METHODS = ['none', 'blackmanharris', 'hann', 'auto', 'detrend']
+FIXED = ['none', 'hann', 'blackmanharris']   # strategies among which 'auto' chooses
 DRIFTS = ['linear', 'exponential']
 
 
@@ -90,29 +92,67 @@ def run():
                     continue
                 for N in N_LIST:
                     err = {m: [] for m in METHODS}
-                    used = {}
+                    used = {m: [] for m in METHODS}
                     for _ in range(REPS):
                         t_ms, x, F = signals(N, r, sigma, drift, rng)
                         for m in METHODS:
                             Gest, i3, w = analyze(t_ms, x, F, N, m)
                             d = Gest / G - 1
                             err[m].append((abs(d), d.real, d.imag, i3 - I3))
-                            used[m] = w
+                            used[m].append('none' if w is None else w)
                     for m in METHODS:
                         e = np.array(err[m])
-                        rows.append({'drift': drift, 'sigma': sigma, 'r': r, 'N': N, 'method': m,
-                                     'window_applied': used[m] is not None,
-                                     'err_G': np.sqrt(np.mean(e[:, 0]**2)),
-                                     'err_Gp': np.sqrt(np.mean(e[:, 1]**2)),
-                                     'err_Gpp': np.sqrt(np.mean(e[:, 2]**2)),
-                                     'err_I3': np.sqrt(np.mean(e[:, 3]**2))})
+                        row = {'drift': drift, 'sigma': sigma, 'r': r, 'N': N, 'method': m,
+                               'window_applied': np.mean([u != 'none' for u in used[m]]),
+                               'err_G': np.sqrt(np.mean(e[:, 0]**2)),
+                               'err_Gp': np.sqrt(np.mean(e[:, 1]**2)),
+                               'err_Gpp': np.sqrt(np.mean(e[:, 2]**2)),
+                               'err_I3': np.sqrt(np.mean(e[:, 3]**2))}
+                        for s in FIXED:    # fraction of realizations in which each strategy was used
+                            row['used_' + s] = np.mean([u == s for u in used[m]])
+                        rows.append(row)
     return pd.DataFrame(rows)
 
 
 STYLE = {'none': dict(ls='-', marker='o', label='no window'),
          'blackmanharris': dict(ls='-', marker='s', label='Blackman-Harris'),
          'hann': dict(ls=':', marker='^', label='Hann'),
+         'auto': dict(ls='', marker='x', label="'auto'"),
          'detrend': dict(ls='--', marker='', label='linear detrend (ref.)')}
+
+
+def fig_auto(df, drift='linear', name='window_auto_map.png'):
+    """Error of 'auto' relative to the best fixed strategy (none, Hann, Blackman-Harris), and its choice."""
+    Ns = [2, 4, 8, 32, 128]
+    rs = R_LIST
+    fig, axes = plt.subplots(1, len(Ns), figsize=(18, 3.9), sharey=True)
+    letters = {'none': 'n', 'hann': 'H', 'blackmanharris': 'B'}
+    for ax, N in zip(axes, Ns):
+        ratio = np.full((len(SIGMA_LIST), len(rs)), np.nan)
+        for i, sigma in enumerate(SIGMA_LIST):
+            for j, r in enumerate(rs):
+                a = df[(df.drift == drift) & (df.sigma == sigma) & (df.r == r) & (df.N == N)].set_index('method')
+                if len(a) == 0:
+                    continue
+                best = min(a.loc[s, 'err_G'] for s in FIXED if s == 'none' or a.loc[s, 'window_applied'] > 0)
+                ratio[i, j] = (a.loc['auto', 'err_G'] + 1e-9) / (best + 1e-9)
+                choice = ''.join('{0}{1:.0f}'.format(letters[s], 10 * a.loc['auto', 'used_' + s]) if a.loc['auto', 'used_' + s] >= 0.05 else ''
+                                 for s in FIXED)
+                ax.text(j, i, '{0:.2f}\n{1}'.format(ratio[i, j], choice), ha='center', va='center', fontsize=5.5)
+        im = ax.imshow(ratio, origin='lower', cmap='Reds', vmin=1, vmax=2, aspect='auto')
+        ax.set_xticks(range(len(rs)))
+        ax.set_xticklabels(['{0:g}'.format(r) for r in rs], rotation=45, fontsize=7)
+        ax.set_yticks(range(len(SIGMA_LIST)))
+        ax.set_yticklabels(['{0:g}'.format(s) for s in SIGMA_LIST])
+        ax.set_xlabel('drift per period / stress amplitude')
+        ax.set_title('N = {0} periods'.format(N))
+    axes[0].set_ylabel('noise per sample / stress amplitude')
+    cb = fig.colorbar(im, ax=axes, shrink=0.8)
+    cb.set_label("error of 'auto' / error of the best fixed choice")
+    fig.suptitle("Window='auto' ({0} drift): error relative to the best of no window, Hann, Blackman-Harris for that case. "
+                 'Second line: choices in tenths of the realizations (n: no window, H: Hann, B: Blackman-Harris)'.format(drift), fontsize=8.5)
+    fig.savefig(os.path.join(OUT, name), dpi=130, bbox_inches='tight')
+    plt.close(fig)
 
 
 def fig_drift_only(df):
@@ -225,6 +265,8 @@ if __name__ == '__main__':
     fig_maps(df)
     fig_maps(df, drift='exponential', name='window_gain_map_exponential.png')
     fig_maps(df, metric='err_I3', name='window_gain_map_I3.png')
+    fig_auto(df)
+    fig_auto(df, drift='exponential', name='window_auto_map_exponential.png')
     info = {'date': time.strftime('%Y-%m-%dT%H:%M:%S'), 'host': platform.node(), 'python': sys.version,
             'RSCpp': RSCpp.__version__, 'commit': git_commit(), 'numpy': np.__version__,
             'parameters': {'P': P, 'T': T, 'G': [G.real, G.imag], 'I3': I3, 'offset': OFFSET, 'reps': REPS,

@@ -147,11 +147,11 @@ class TestBatchProcess(unittest.TestCase):
         self.assertAlmostEqual(G[1], (G_A + G_B) / 2, places=6)
 
     def test_window_parameter(self):
-        for window in (None, 'blackmanharris', 'hann'):
+        for window in (None, 'auto', 'blackmanharris', 'hann'):
             G = self.ft(filter_name='01_', anal_params={'F_scale': C_FORCE, 'Window': window})
             self.assertAlmostEqual(G[0], G_A, places=6)
         # a time-varying modulus is averaged with the window weights: still between G_A and G_B
-        G = self.ft(filter_name='02_', anal_params={'F_scale': C_FORCE})
+        G = self.ft(filter_name='02_', anal_params={'F_scale': C_FORCE, 'Window': 'blackmanharris'})
         self.assertTrue(G_A.real < G[0].real < G_B.real)
 
     def test_osr_uses_orthogonal_axis(self):

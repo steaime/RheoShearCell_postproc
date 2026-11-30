@@ -29,7 +29,8 @@ def add_default_params(params):
                F_scale if the reading is opposite to the stress.
     x_scale :  factor converting positions into strain units: strain = (position - x_offset) * x_scale
     F_offset, x_offset, F_units, x_units : see above (units are used for labels only)
-    Window :   window for the FT and OSR analyses (see FTrheo.FTrheo); None for no window
+    Window :   window for the FT and OSR analyses (see FTrheo.FTrheo): None (default, no window),
+               'auto' (chosen from a drift check), or a window name such as 'blackmanharris'
     """
     if params is None:
         params = {}
