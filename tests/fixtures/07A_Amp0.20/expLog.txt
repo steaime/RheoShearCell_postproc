@@ -1,0 +1,45 @@
+10 INTERVALS (REPEATED 1x) - ESTIMATED DURATION: 1720.1s
+STRAIN-CONTROLLED OSCILLATION : 01_GotoX [AX0; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 02_GotoY [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRESS RELAXATION : 03_Preshear [AX1; step: -1.5mm; step duration: 52s;  custom speed: 0.03mm/s; relative offset: 0; relative start: 0s; repeat 2x; no trigger (0); active]
+STRESS RELAXATION : 04_Stop [AX1; step: 0mm; step duration: 2s; relative offset: 0; relative start: 0s; repeat 1x; no trigger (0); active]
+STRAIN SWEEP : 05_Training [AX1; angular frequency: 0.628319; amplitude range: [0.012, 1.2]; 10 points per decade (21 amplitudes); absolute offset: 12; 5 periods per amplitude; duration: 1050s; absolute start: 0s; repeat 1x; cubic spline interpolation; no trigger (0) - series; active]
+CREEP : 06_Unload [AX1; step: -0.007N; step duration: 30s; relative offset: 0; motion duration: 30s; start: 0s; no trigger (0); no force calibration; open loop end action: CLOSELOOP; active]
+STRAIN-CONTROLLED OSCILLATION : 07_LinTest [AX1; amplitude: 0.003; period: 1s; relative offset: 0; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN CIRCLE : 08_Circle_CCW_Y+ [AX2; Radius: 0.06; Period: 2s; CCW; relative start pos: (0,0); phase: -1*pi/2; motion duration: 400s; start: 0s; KEYBOARD TRIGGER (1); active]
+STRAIN-CONTROLLED OSCILLATION : 09_HomeX [AX0; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 10_HomeY [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+SAVE RESULTS IN FOLDER: F:\Fred\261126\07_Echoes_PreshY_AnnealY_Circles\07A_Amp0.2
+-------------------------------------------
+ID	Time	Type	Name	Force	Displacement	Speed	Period	Offset	RelOffset	Phase	Duration	StartTime	StartedOn	EndedOn	StartPos	EndPos	StartForce	EndForce	Trigger	Active	Axis	StrainControlled
+2	5.17974	0	01_GotoX	<err>	0.003	0.0188496	1	12	0	0	5	0	0.016107	5.15555	12	12	0.066332	0.0442213	0	1	0	1
+3	10.3778	0	02_GotoY	<err>	0.003	0.0188496	1	12	0	0	5	0	5.2054	10.3451	12	12	0.00375988	0.00471664	0	1	1	1
+4	115.549	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	10.3952	115.503	12	12	0.00500198	-0.0271081	0	1	1	1
+4	220.74	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	115.583	220.693	12	12	-0.0274773	-0.0287362	0	1	1	1
+5	223.892	2	04_Stop	<err>	0	<err>	2	0	1	<err>	2	0	220.779	223.861	12	12	-0.0291559	-0.0259499	0	1	1	1
+1	274.169	0	05_Training_000	<err>	1.2	0.753982	10	12	0	0	50	0	223.922	274.122	12	12	-0.0265038	-0.0310862	0	1	1	1
+2	324.424	0	05_Training_001	<err>	0.953194	0.598909	10	12	0	0	50	0	274.187	324.371	12	12	-0.0288202	-0.0308176	0	1	1	1
+3	374.679	0	05_Training_002	<err>	0.757149	0.475731	10	12	0	0	50	0	324.439	374.628	12	12	-0.0277627	-0.0289377	0	1	1	1
+4	424.935	0	05_Training_003	<err>	0.601425	0.377886	10	12	0	0	50	0	374.705	424.884	12	12	-0.0268899	-0.0263192	0	1	1	1
+5	475.172	0	05_Training_004	<err>	0.477729	0.300166	10	12	0	0	50	0	424.95	475.129	12	12	-0.0239189	-0.0236335	0	1	1	1
+6	525.405	0	05_Training_005	<err>	0.379473	0.23843	10	12	0	0	50	0	475.199	525.361	12	12	-0.0218879	-0.0215354	0	1	1	1
+7	575.64	0	05_Training_006	<err>	0.301426	0.189392	10	12	0	0	50	0	525.418	575.589	12	12	-0.0204947	-0.0179937	0	1	1	1
+8	625.872	0	05_Training_007	<err>	0.239431	0.150439	10	12	0	0	50	0	575.655	625.822	12	12	-0.0162816	-0.0137974	0	1	1	1
+9	676.112	0	05_Training_008	<err>	0.190187	0.119498	10	12	0	0	50	0	625.889	676.056	12	12	-0.0122532	-0.0111789	0	1	1	1
+10	726.355	0	05_Training_009	<err>	0.151071	0.0949207	10	12	0	0	50	0	676.139	726.305	12	12	-0.00859401	-0.00715049	0	1	1	1
+11	776.577	0	05_Training_010	<err>	0.12	0.0753982	10	12	0	0	50	0	726.37	776.534	12	12	-0.00567339	-0.00416272	0	1	1	1
+12	826.808	0	05_Training_011	<err>	0.0953194	0.0598909	10	12	0	0	50	0	776.599	826.764	12	12	-0.00384381	-0.00335704	0	1	1	1
+13	877.04	0	05_Training_012	<err>	0.0757149	0.0475731	10	12	0	0	50	0	826.831	876.996	12	12	-0.00199744	-0.000436415	0	1	1	1
+14	927.265	0	05_Training_013	<err>	0.0601425	0.0377886	10	12	0	0	50	0	877.063	927.22	12	12	-0.000755333	0.000151067	0	1	1	1
+15	977.496	0	05_Training_014	<err>	0.0477729	0.0300166	10	12	0	0	50	0	927.288	977.447	12	12	0.00146031	0.000872829	0	1	1	1
+16	1027.72	0	05_Training_015	<err>	0.0379473	0.023843	10	12	0	0	50	0	977.513	1027.68	12	12	0.00182958	0.00315561	0	1	1	1
+17	1077.95	0	05_Training_016	<err>	0.0301426	0.0189392	10	12	0	0	50	0	1027.75	1077.91	12	12	0.0028367	0.00303812	0	1	1	1
+18	1128.17	0	05_Training_017	<err>	0.0239431	0.0150439	10	12	0	0	50	0	1077.97	1128.13	12	12	0.00379345	0.00387738	0	1	1	1
+19	1178.42	0	05_Training_018	<err>	0.0190187	0.0119498	10	12	0	0	50	0	1128.2	1178.37	12	12	0.0035081	0.00315561	0	1	1	1
+20	1228.65	0	05_Training_019	<err>	0.0151071	0.00949207	10	12	0	0	50	0	1178.43	1228.59	12	12	0.00547197	0.00490127	0	1	1	1
+21	1278.87	0	05_Training_020	<err>	0.012	0.00753982	10	12	0	0	50	0	1228.67	1278.83	12	12	0.00433058	0.00537126	0	1	1	1
+7	1310.07	3	06_Unload	-0.007	<err>	<err>	30	0	1	<err>	30	0	1278.9	1310.02	12	11.9953	0.00527055	0.00750298	0	1	1	0
+8	1315.25	0	07_LinTest	<err>	0.003	0.0188496	1	0	1	0	5	0	1310.09	1315.23	11.9953	11.9953	0.00684835	0.00666372	0	1	1	1
+9	2153.68	11	08_Circle_CCW_Y+	<err>	0.06	0.188496	2	0	1	1.5708	400	0	1753.48	2153.62	-100	-100	-100	-100	1	1	2	1
+10	2158.87	0	09_HomeX	<err>	0.003	0.0188496	1	12	0	0	5	0	2153.7	2158.84	12	12	-0.0742286	-0.128452	0	1	0	1
+11	2164.09	0	10_HomeY	<err>	0.003	0.0188496	1	12	0	0	5	0	2158.89	2164.06	11.995	12	0.00496841	0.00347453	0	1	1	1

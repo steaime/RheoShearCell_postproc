@@ -1,0 +1,17 @@
+6 INTERVALS (REPEATED 1x) - ESTIMATED DURATION: 259.7s
+STRAIN-CONTROLLED OSCILLATION : 01_GotoX [AX0; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 02_GotoY [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRESS RELAXATION : 03_Preshear [AX1; step: -1.5mm; step duration: 52s;  custom speed: 0.03mm/s; relative offset: 0; relative start: 0s; repeat 2x; no trigger (0); active]
+STRESS RELAXATION : 04_Stop [AX1; step: 0mm; step duration: 2s; relative offset: 0; relative start: 0s; repeat 1x; no trigger (0); active]
+CREEP : 05_Unload [AX1; step: -0.007N; step duration: 30s; relative offset: 0; motion duration: 30s; start: 0s; no trigger (0); no force calibration; open loop end action: CLOSELOOP; active]
+STRAIN-CONTROLLED OSCILLATION : 06_LinTest [AX1; amplitude: 0.003; period: 1s; relative offset: 0; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+SAVE RESULTS IN FOLDER: F:\Fred\261126\04_LongRelax
+-------------------------------------------
+ID	Time	Type	Name	Force	Displacement	Speed	Period	Offset	RelOffset	Phase	Duration	StartTime	StartedOn	EndedOn	StartPos	EndPos	StartForce	EndForce	Trigger	Active	Axis	StrainControlled
+2	5.18516	0	01_GotoX	<err>	0.003	0.0188496	1	12	0	0	5	0	0.016098	5.15429	12	12	-0.0605411	0.0289544	0	1	0	1
+3	10.3614	0	02_GotoY	<err>	0.003	0.0188496	1	12	0	0	5	0	5.20523	10.333	12	12	-0.0266213	-0.0263863	0	1	1	1
+4	115.553	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	10.3839	115.507	12	12	-0.0253792	-0.0300455	0	1	1	1
+4	220.761	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	115.589	220.702	12	12	-0.0301294	-0.0284509	0	1	1	1
+5	223.911	2	04_Stop	<err>	0	<err>	2	0	1	<err>	2	0	220.788	223.871	12	12	-0.0295587	-0.0261345	0	1	1	1
+6	255.115	3	05_Unload	-0.007	<err>	<err>	30	0	1	<err>	30	0	223.942	255.07	12	11.8503	-0.0271416	0.00782189	0	1	1	0
+7	260.3	0	06_LinTest	<err>	0.003	0.0188496	1	0	1	0	5	0	255.137	260.276	11.8503	11.8503	0.0071337	0.00656301	0	1	1	1

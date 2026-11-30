@@ -1,0 +1,21 @@
+8 INTERVALS (REPEATED 1x) - ESTIMATED DURATION: 664.9s
+STRAIN-CONTROLLED OSCILLATION : 01_GotoX [AX0; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 02_GotoY [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRESS RELAXATION : 03_Preshear [AX1; step: -1.5mm; step duration: 52s;  custom speed: 0.03mm/s; relative offset: 0; relative start: 0s; repeat 2x; no trigger (0); active]
+STRESS RELAXATION : 04_Stop [AX1; step: 0mm; step duration: 2s; relative offset: 0; relative start: 0s; repeat 1x; no trigger (0); active]
+CREEP : 05_Unload [AX1; step: -0.007N; step duration: 30s; relative offset: 0; motion duration: 30s; start: 0s; no trigger (0); no force calibration; open loop end action: CLOSELOOP; active]
+STRAIN-CONTROLLED OSCILLATION : 06_LinTest [AX1; amplitude: 0.003; period: 1s; relative offset: 0; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 07_Oscill [AX1; amplitude: 0.03; period: 2s; relative offset: 0; phase: 0rad; motion duration: 400s; start: 0s; cubic spline interpolation; KEYBOARD TRIGGER (1); active]
+STRAIN-CONTROLLED OSCILLATION : 08_Home [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+SAVE RESULTS IN FOLDER: F:\Fred\261126\02_Echoes_PreshY_OscillY\02C_Amp0.10
+-------------------------------------------
+ID	Time	Type	Name	Force	Displacement	Speed	Period	Offset	RelOffset	Phase	Duration	StartTime	StartedOn	EndedOn	StartPos	EndPos	StartForce	EndForce	Trigger	Active	Axis	StrainControlled
+2	5.1883	0	01_GotoX	<err>	0.003	0.0188496	1	12	0	0	5	0	0.016992	5.16312	12	12	0.110553	0.0526444	0	1	0	1
+3	10.4063	0	02_GotoY	<err>	0.003	0.0188496	1	12	0	0	5	0	5.20684	10.3818	12	12	-0.0225929	-0.0238685	0	1	1	1
+4	115.6	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	10.4268	115.542	12	12	-0.0220557	-0.0279138	0	1	1	1
+4	220.797	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	115.628	220.74	12	12	-0.0274941	-0.0273598	0	1	1	1
+5	223.982	2	04_Stop	<err>	0	<err>	2	0	1	<err>	2	0	220.835	223.946	12	12	-0.0262185	-0.0245903	0	1	1	1
+6	255.184	3	05_Unload	-0.007	<err>	<err>	30	0	1	<err>	30	0	224.014	255.14	12	11.8565	-0.0246742	0.00647908	0	1	1	0
+7	260.419	0	06_LinTest	<err>	0.003	0.0188496	1	0	1	0	5	0	255.2	260.393	11.8565	11.8565	0.00663015	0.00642872	0	1	1	1
+8	664.193	0	07_Oscill	<err>	0.03	0.0942478	2	0	1	0	400	0	263.87	664.138	11.8565	11.8565	0.0062273	0.000134281	1	1	1	1
+9	678.935	0	08_Home	<err>	0.003	0.0188496	1	12	0	0	5	0	664.218	678.912	11.8565	12	0.00115818	-0.0267556	0	1	1	1

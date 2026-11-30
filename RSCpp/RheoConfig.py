@@ -1,4 +1,7 @@
+import io
 import os
+import re
+import copy
 import logging
 import numpy as np
 import pandas as pd
@@ -12,13 +15,20 @@ RC_INTERVAL_REPLEN = 4
 RC_INTSUFFIX_POS = 'POS'
 RC_INTSUFFIX_NEG = 'NEG'
 RC_INTTYPES = {}
+RC_AXIS_BOTH = 2  # axis ID of steps moving both axes (CIRCLE_POS), as written in expLog.txt
+EXPLOG_NA_VALUES = ['<err>']
+
+def SweepPointCount(minval, maxval, ppd):
+    """Number of points of a logarithmic sweep between minval and maxval with ppd points per decade."""
+    minval, maxval = min(minval, maxval), max(minval, maxval)
+    return int(np.floor(ppd * np.log10(maxval / minval))+1)
 
 def BuildSweep(minval, maxval, ppd, sort_type, duplicate_return=False):
     if minval > maxval:
         tmp = minval
         minval = maxval
         maxval = tmp
-    numvals = int(np.floor(ppd * np.log10(maxval / minval))+1)
+    numvals = SweepPointCount(minval, maxval, ppd)
     unique_vals = []
     for i in range(numvals):
         unique_vals.append(minval * np.power(10, i * 1.0 / ppd))
@@ -47,10 +57,36 @@ def GetIntervalFilenames(int_list, froot, hide_disabled=True):
                 res.append(os.path.join(froot, cur_int.filename))
     return res
 
+def MatchExpLogRows(row_names, fpaths):
+    """Pair each expLog row with its data file.
+
+    The data file of a step is named after the step, possibly followed by a sweep letter
+    and/or an underscore suffix: '05_Training_000' -> '05_Training_000a.txt',
+    '03_Preshear' -> '03_Preshear_0000_POS.txt'. Rows and files are both in execution order,
+    so each row takes the first file, after the one taken by the previous row, whose name matches.
+
+    Returns a list with, for each row, the index of its file in fpaths, or -1 if none matches.
+    """
+    stems = [os.path.splitext(os.path.basename(p))[0] for p in fpaths]
+    res = []
+    next_idx = 0
+    for name in row_names:
+        pattern = re.compile(re.escape(str(name).strip()) + r'[a-z]?(?:_.*)?$')
+        match_idx = next((k for k in range(next_idx, len(stems)) if pattern.match(stems[k])), -1)
+        res.append(match_idx)
+        if match_idx >= 0:
+            next_idx = match_idx + 1
+    return res
+
 
 class RheoProtocol():
 
-    def __init__(self, config_folder, config_fname='Config_Rheo.ini', explog_fname='expLog.txt', config_comments=';'):
+    def __init__(self, config_folder, config_fname='Config_Rheo.ini', explog_fname='expLog.txt', config_comments=';', strict=False):
+        """Rheology protocol read from Config_Rheo.ini, with the expLog.txt table of executed steps.
+
+        strict : if True, raise ValueError when an expLog row has no matching data file
+                 in the protocol (otherwise its FilePath is left empty and a warning is logged)
+        """
         self.intervals = []
         self.upacked_intervals = None
         self.config_folder = config_folder
@@ -59,7 +95,7 @@ class RheoProtocol():
         self.LoadFromConfigFile(os.path.join(config_folder, config_fname), comment_prefix=config_comments)
         self.explogdata = None
         if explog_fname is not None:
-            self.LoadExpLog()
+            self.LoadExpLog(strict=strict)
 
     def __repr__(self):
         return '<RheoProtocol (' + str(len(self.intervals)) + ' intervals)>'
@@ -91,7 +127,9 @@ class RheoProtocol():
             self.upacked_intervals = []
             for cur_int in self.intervals:
                 if cur_int.active:
-                    self.upacked_intervals += cur_int.unpackIntervals(self.fext)
+                    for sub_int in cur_int.unpackIntervals(self.fext):
+                        sub_int.proc_rep = getattr(cur_int, 'proc_rep', 0)
+                        self.upacked_intervals.append(sub_int)
         return self.upacked_intervals
 
     def CountIntervals(self, unpacked=True, check_explog=False):
@@ -134,63 +172,67 @@ class RheoProtocol():
             use_froot = self.config_folder
         return GetIntervalFilenames(self.UnpackedIntervals(), use_froot, hide_disabled=hide_disabled)
     
-    def LoadExpLog(self, fname=None, fheadersep='------------------------', force_reload=False, load_fnames=True):
+    def LoadExpLog(self, fname=None, fheadersep='------------------------', force_reload=False, load_fnames=True, strict=False):
+        """Read the table of executed steps at the end of expLog.txt into self.explogdata (a DataFrame).
+
+        Numeric columns are numbers, with NaN where the file says '<err>'.
+        With load_fnames, three columns are added:
+        - FilePath:        data file of the row (see MatchExpLogRows), '' if no file of the protocol matches
+        - FilePath_exists: whether that file exists
+        - RepNum:          repetition of the whole protocol (ProcRepeatTimes) the row belongs to
+        strict : raise ValueError if a row has no matching file, instead of logging a warning
+
+        Returns self.explogdata, or None if the file is missing or has no table.
+        """
         if force_reload or self.explogdata is None:
             if fname is None:
                 fname = os.path.join(self.config_folder, self.explog_fname)
-            if os.path.isfile(fname):
-                res = []
-                row_count = 0
-                file_header = None
-                with open(fname, 'r') as f:
-                    if fheadersep is not None:
-                        for line in f:
-                            if fheadersep in line:
-                                # now the interesting part begins. Skip the header and start reading
-                                for line in f: 
-                                    if row_count == 0:
-                                        file_header = line.strip().split('\t')
-                                        logging.debug('Log file columns: ' + str(file_header))
-                                    else:
-                                        res.append(line.strip().split('\t'))
-                                        logging.debug('Row {0} read: {1}'.format(row_count, res[-1][3]))
-                                    row_count += 1
-                                break
-                    else: 
-                        for line in f: 
-                            if row_count == 0:
-                                file_header = line.strip().split('\t')
-                            else:
-                                res.append(line.strip().split('\t'))
-                            row_count += 1
-                logging.info(str(row_count-1) + ' rows read from expLog file ' + str(fname))
-                for i in range(len(res)):
-                    res[i][0] = int(res[i][0])
-                if load_fnames:
-                    list_names = self.GetFullFilenames()
-                    logging.info('expLog file updated with ' + str(len(list_names)) + ' output file paths')
-                    file_header.append('FilePath')
-                    file_header.append('FilePath_exists')
-                    file_header.append('RepNum')
-                    for i in range(len(res)):
-                        if i < len(list_names):
-                            res[i].append(list_names[i])
-                            res[i].append(os.path.isfile(list_names[i]))
-                        else:
-                            res[i].append('')
-                            res[i].append(False)
-                        if i == 0:
-                            res[i].append(0)
-                        else:
-                            if int(res[i][0]) >= int(res[i-1][0]):
-                                res[i].append(res[i-1][-1])
-                            else:
-                                res[i].append(res[i-1][-1]+1)
-                self.explogdata = pd.DataFrame(data=res, columns=file_header)
-            else:
+            if not os.path.isfile(fname):
                 logging.error('No expLog file found at path ' + str(fname))
-        logging.info('RheoProtocol has ' + str(len(self.intervals)) + ' intervals and ' + str(len(self.explogdata)) + ' rows in expLog file')
-        logging.info('RheoProtocol was to be repeated ' + str(self.procRepTimes) + ' times. Repeat times extracted from expLog file: ' + str(np.max(self.explogdata['RepNum'])+1))
+                return None
+            with open(fname, 'r', errors='replace') as f:
+                lines = f.readlines()
+            start = 0
+            if fheadersep is not None:
+                start = next((i+1 for i, line in enumerate(lines) if fheadersep in line), None)
+                if start is None:
+                    logging.error('No table found in expLog file {0} (no line with separator "{1}")'.format(fname, fheadersep))
+                    return None
+            table = ''.join(lines[start:])
+            if table.strip() == '':
+                logging.error('No table found in expLog file ' + str(fname))
+                return None
+            res = pd.read_csv(io.StringIO(table), sep='\t', na_values=EXPLOG_NA_VALUES, dtype={'Name': str})
+            logging.info(str(len(res)) + ' rows read from expLog file ' + str(fname))
+            if load_fnames:
+                int_list = [x for x in self.UnpackedIntervals() if x.filename is not None and x.active]
+                list_names = GetIntervalFilenames(int_list, self.config_folder)
+                file_idx = MatchExpLogRows(res['Name'], list_names)
+                fpaths, rep_nums = [], []
+                for i, k in enumerate(file_idx):
+                    if k < 0:
+                        msg = 'expLog row {0} ({1}) matches no data file of the protocol in {2}'.format(i, res['Name'].iloc[i], self.config_fname)
+                        if strict:
+                            raise ValueError(msg)
+                        logging.warning(msg)
+                        fpaths.append('')
+                        rep_nums.append(rep_nums[-1] if len(rep_nums) > 0 else 0)
+                    else:
+                        fpaths.append(list_names[k])
+                        rep_nums.append(int_list[k].proc_rep)
+                matched = [k for k in file_idx if k >= 0]
+                if len(matched) > 0:
+                    skipped = sorted(set(range(matched[-1])) - set(matched))
+                    if len(skipped) > 0:
+                        logging.warning('{0} data files of the protocol have no row in the expLog file, e.g. {1}'.format(len(skipped), os.path.basename(list_names[skipped[0]])))
+                res['FilePath'] = fpaths
+                res['FilePath_exists'] = [os.path.isfile(p) if p else False for p in fpaths]
+                res['RepNum'] = rep_nums
+                logging.info('expLog rows matched to {0} of {1} output file paths'.format(len(matched), len(list_names)))
+            self.explogdata = res
+            logging.info('RheoProtocol has ' + str(len(self.intervals)) + ' intervals and ' + str(len(self.explogdata)) + ' rows in expLog file')
+            if 'RepNum' in self.explogdata and len(self.explogdata) > 0:
+                logging.info('RheoProtocol was to be repeated ' + str(self.procRepTimes) + ' times. Repeat times extracted from expLog file: ' + str(np.max(self.explogdata['RepNum'])+1))
         return self.explogdata
     
     def PrintExpLogData(self, HTML=False, div_size=(800, 400)):
@@ -217,7 +259,12 @@ class RheoProtocol():
                 logging.error('Row index {0} out of bounds for explog DataFrame with {1} intervals'.format(row_index, len(self.explogdata)))
                 return -1
 
-    def ReadRheoData(self, row_index, usecols=(1,2,6), unpack=True, loadtxt_kwargs={}, decimate=1):
+    def ReadRheoData(self, row_index, usecols='auto', unpack=True, loadtxt_kwargs={}, decimate=1):
+        """Read the data file of one expLog row.
+
+        usecols : see IOfuncs.ResolveColumns. The default, 'auto', reads the axis of the row:
+                  time, position and force (both positions and forces for circles, axis 2)
+        """
         if self.explogdata is None:
             self.LoadExpLog()
         if self.explogdata is None:
@@ -225,15 +272,20 @@ class RheoProtocol():
         else:
             if row_index < len(self.explogdata):
                 if bool(self.explogdata['FilePath_exists'][row_index]):
-                    return iof.ReadRheoData(self.explogdata['FilePath'][row_index], usecols=usecols, unpack=unpack, decimate=decimate, **loadtxt_kwargs)
+                    return iof.ReadRheoData(self.explogdata['FilePath'][row_index], usecols=usecols, unpack=unpack, decimate=decimate,
+                                            axis=self.GetAxis(row_index), **loadtxt_kwargs)
                 else:
                     logging.error('Row index {0} of explog DataFrame has no valid FilePath associated ({1})'.format(row_index, self.explogdata['FilePath'][row_index]))
             else:
                 logging.error('Row index {0} out of bounds for explog DataFrame with {1} intervals'.format(row_index, len(self.explogdata)))
-    
-    def ReadRheoData_Multi(self, row_list=None, name_contains=None, append=True, usecols=(1,2,6), unpack=True, reset_time=True, loadtxt_kwargs={}, decimate=1):
+
+    def ReadRheoData_Multi(self, row_list=None, name_contains=None, append=True, usecols='auto', unpack=True, reset_time=True, loadtxt_kwargs={}, decimate=1):
         if row_list is None:
             row_list = list(range(len(self.explogdata)))
+        if isinstance(usecols, str) and usecols == 'auto':
+            axes = set(self.GetAxis(ridx) for ridx in row_list)
+            if append and len(axes) > 1:
+                raise ValueError('Rows {0} are on different axes {1}: pass usecols explicitly to append them'.format(row_list, sorted(axes)))
         read_res = []
         for ridx in row_list:
             read_res.append(self.ReadRheoData(row_index=ridx, usecols=usecols, unpack=True, loadtxt_kwargs=loadtxt_kwargs, decimate=decimate))
@@ -276,9 +328,12 @@ class RheoProtocol():
         self.axID = config.getint('EXPERIMENT', 'AxisID', fallback=0)
         self.outfolder = config.get('EXPERIMENT', 'OutFolder', fallback='')
         self.procRepTimes = config.getint('EXPERIMENT', 'ProcRepeatTimes', fallback=1)
-        
+        int_indices = sorted(int(s[len(RC_INTERVAL_PREFIX):]) for s in config.sections()
+                             if re.fullmatch(RC_INTERVAL_PREFIX + r'\d+', s))
+
         for repidx in range(self.procRepTimes):
-            for i in range(1, len(config.sections())):
+            first_new = len(self.intervals)
+            for i in int_indices:
                 strsec = RC_INTERVAL_PREFIX + str(i)
                 if strsec in config.sections():
                     cur_name = str(i).zfill(2) + '_' + config[strsec]['Name']
@@ -303,8 +358,21 @@ class RheoProtocol():
                         if cur_type == 'OSCILL_POS':
                             cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
                             cur_period = config.getfloat(strsec, 'Period', fallback=-1.0)
-                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp, 
+                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp,
                                                                period=cur_period, offset=cur_offset, reptimes=cur_reptimes))
+                        elif cur_type == 'OSCILL_FORCE':
+                            cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
+                            cur_period = config.getfloat(strsec, 'Period', fallback=-1.0)
+                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp,
+                                                               period=cur_period, reptimes=cur_reptimes))
+                        elif cur_type == 'CIRCLE_POS':
+                            # circle in the XY plane: Amplitude is the radius, both axes move (axis ID 2 in expLog.txt)
+                            cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
+                            cur_period = config.getfloat(strsec, 'Period', fallback=-1.0)
+                            cur_phase = config.getfloat(strsec, 'Phase', fallback=0.0)
+                            cur_cw = config.getboolean(strsec, 'Clockwise', fallback=False)
+                            self.intervals.append(RheoInterval(cur_type, AxID=RC_AXIS_BOTH, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp,
+                                                               period=cur_period, offset=cur_offset, reptimes=cur_reptimes, phase=cur_phase, clockwise=cur_cw))
                         elif cur_type == 'SWEEP_FREQ':
                             cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
                             cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=0.0))
@@ -373,7 +441,10 @@ class RheoProtocol():
                                                                duration=cur_dur, steptime=cur_stept, rectime=cur_rect, twoways=cur_revafter, reptimes=cur_reptimes, namesuffix=cur_namesuff))
 
                         else:
-                            logging.error('unknown measure type ' + str(config[strsec]['Type']) + ' in section ' + str(strsec))
+                            logging.error('unknown measure type ' + str(config[strsec]['Type']) + ' in section ' + str(strsec) +
+                                          ': interval skipped, its expLog rows will have no data file')
+            for cur_int in self.intervals[first_new:]:
+                cur_int.proc_rep = repidx
 
 class RheoInterval():
     """ Bundles rheo interval properties """
@@ -402,10 +473,12 @@ class RheoInterval():
             self._init_stepPos(**kwdict)
         elif (IntervalType == 'STEP_FORCE'):
             self._init_stepForce(**kwdict)
+        elif (IntervalType == 'CIRCLE_POS'):
+            self._init_circlePos(**kwdict)
         else:
             raise ValueError('RheoInterval type ' + str(self.type) + ' not recognized')
 
-    
+
     def _init_oscillPos(self, amplitude, period, offset, reptimes, namebase=None, filename=None, namesuffix=''):
         self.filename = filename
         if self.filename is not None:
@@ -423,6 +496,11 @@ class RheoInterval():
         self.offset = offset
         self.reptimes = reptimes
         self.suffix = namesuffix
+    def _init_circlePos(self, amplitude, period, offset, reptimes, phase=0.0, clockwise=False, namebase=None, filename=None, namesuffix=''):
+        # amplitude: circle radius; phase: starting phase, as in Config_Rheo.ini
+        self._init_oscillPos(amplitude, period, offset, reptimes, namebase=namebase, filename=filename, namesuffix=namesuffix)
+        self.phase = phase
+        self.clockwise = clockwise
     def _init_oscillStress(self, amplitude, period, reptimes, namebase=None, filename=None, namesuffix=''):
         self.filename = filename
         if self.filename is not None:
@@ -445,7 +523,7 @@ class RheoInterval():
         self.minfreq = minfreq
         self.maxfreq = maxfreq
         self.ppd = ppd
-        self.numfreq = int(np.ceil(ppd * np.log10(maxfreq / minfreq)) + 1)
+        self.numfreq = SweepPointCount(minfreq, maxfreq, ppd)
         self.sort = sort
         self.offset = offset
         self.reptimes = reptimes
@@ -458,7 +536,7 @@ class RheoInterval():
         self.minamp = minamp
         self.maxamp = maxamp
         self.ppd = ppd
-        self.numamps = int(np.ceil(ppd * np.log10(maxamp / minamp)) + 1)
+        self.numamps = SweepPointCount(minamp, maxamp, ppd)
         self.sort = sort
         self.offset = offset
         self.reptimes = reptimes
@@ -471,7 +549,7 @@ class RheoInterval():
         self.minamp = minamp
         self.maxamp = maxamp
         self.ppd = ppd
-        self.numamps = int(np.ceil(ppd * np.log10(maxamp / minamp)) + 1)
+        self.numamps = SweepPointCount(minamp, maxamp, ppd)
         self.sort = sort
         self.reptimes = reptimes
         self.name = self.namebase
@@ -497,7 +575,7 @@ class RheoInterval():
         self.minrate = minrate
         self.maxrate = maxrate
         self.ppd = ppd
-        self.numrates = int(np.ceil(ppd * np.log10(maxrate / minrate)) + 1)
+        self.numrates = SweepPointCount(minrate, maxrate, ppd)
         self.sort = sort
         self.runsperrate = runsperrate
         self.strain = strain
@@ -548,29 +626,7 @@ class RheoInterval():
         return self.OSR is not None
 
     def Copy(self):
-        if (self.type == 'OSCILL_POS'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, filename=self.filename, amplitude=self.amplitude, 
-                                period=self.period, offset=self.offset, reptimes=self.reptimes, namesuffix=self.suffix)
-        elif (self.type == 'OSCILL_FORCE'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, filename=self.filename, amplitude=self.amplitude, 
-                                period=self.period, reptimes=self.reptimes, namesuffix=self.suffix)
-        elif (self.type == 'SWEEP_FREQ'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, amplitude=self.amplitude, minfreq=self.minfreq, 
-                                maxfreq=self.maxfreq, ppd=self.ppd, sort=self.sort, offset=self.offset, reptimes=self.reptimes, namesuffix=self.suffix)
-        elif (self.type == 'SWEEP_STRAIN'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, freq=self.freq, minamp=self.minamp, 
-                                maxamp=self.maxamp, ppd=self.ppd, sort=self.sort, offset=self.offset, reptimes=self.reptimes, namesuffix=self.suffix)
-        elif (self.type == 'SWEEP_STRESS'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, freq=self.freq, minamp=self.minamp, 
-                                maxamp=self.maxamp, ppd=self.ppd, sort=self.sort, reptimes=self.reptimes, namesuffix=self.suffix)
-        elif (self.type == 'STEP_RATE'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, filename=self.filename, rate=self.rate, strain=self.strain, 
-                                twoways=self.twoways, offset=self.offset, reptimes=self.reptimes, namesuffix=self.suffix)
-        elif (self.type == 'SWEEP_RATE'):
-            return RheoInterval(self.type, self.active, namebase=self.namebase, minrate=self.minrate, maxrate=self.maxrate, ppd=self.ppd, 
-                                sort=self.sort, strain=self.strain, runsperrate=self.runsperrate, offset=self.offset, reptimes=self.reptimes, namesuffix=self.suffix)
-        else:
-            raise ValueError('Unable to copy interval of type ' + str(self.type))
+        return copy.deepcopy(self)
 
     def __repr__(self):
         str_res = '<RheoInterval: ' + str(self.type) + ' (' + self.name + ')'
@@ -597,7 +653,13 @@ class RheoInterval():
                 str_res += ' (a/r)'
         elif (self.type == 'SWEEP_RATE'):
             str_res += 'v=[' + str(self.minrate) + ',' + str(self.maxrate) + ']; ' + str(self.numrates) + ' pts ' + str(self.sort) + '; ' + str(self.runsperrate) + ' runs'
-        str_res += '; off=' + str(self.offset) + '; rep ' + str(self.reptimes) + 'x'
+        elif (self.type == 'STEP_POS'):
+            str_res += 'step=' + str(self.amplitude) + '; dur=' + str(self.duration)
+        elif (self.type == 'STEP_FORCE'):
+            str_res += 'F=' + str(self.amplitude) + '; dur=' + str(self.duration)
+        elif (self.type == 'CIRCLE_POS'):
+            str_res += 'R=' + str(self.amplitude) + '; T=' + str(self.period) + ('; CW' if self.clockwise else '; CCW')
+        str_res += '; off=' + str(getattr(self, 'offset', None)) + '; rep ' + str(self.reptimes) + 'x'
         if not self.active:
             str_res += '; DISABLED'
         return str_res
@@ -612,13 +674,22 @@ class RheoInterval():
                     cur_name = self.namebase + self.suffix + fext
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name, 
                                                 amplitude=self.amplitude, period=self.period, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+        elif (self.type == 'CIRCLE_POS'):
+            for j in range(self.reptimes):
+                if self.reptimes > 1:
+                    cur_name = self.namebase + '_' + str(j).zfill(RC_INTERVAL_REPLEN) + self.suffix + fext
+                else:
+                    cur_name = self.namebase + self.suffix + fext
+                res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name,
+                                                amplitude=self.amplitude, period=self.period, offset=self.offset, reptimes=1,
+                                                phase=self.phase, clockwise=self.clockwise, namesuffix=self.suffix))
         elif (self.type == 'OSCILL_FORCE'):
             for j in range(self.reptimes):
                 if self.reptimes > 1:
                     cur_name = self.namebase + '_' + str(j).zfill(RC_INTERVAL_REPLEN) + self.suffix + fext
                 else:
-                    cur_name = self.namebase + fext
-                res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name, 
+                    cur_name = self.namebase + self.suffix + fext
+                res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name,
                                                 amplitude=self.amplitude, period=self.period, reptimes=1, namesuffix=self.suffix))
         elif (self.type == 'SWEEP_FREQ'):
             all_freq = BuildSweep(self.minfreq, self.maxfreq, self.ppd, self.sort, duplicate_return=False)
@@ -684,10 +755,7 @@ class RheoInterval():
                     cur_fname = self.namebase
                 cur_fname_asc = cur_fname
                 if self.twoways or self.naming_version >= 202606:
-                    print('Adding suffix')
                     cur_fname_asc += '_'+RC_INTSUFFIX_POS
-                else:
-                    print('Not adding suffix')
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname_asc+self.suffix+fext, amplitude=self.amplitude, duration=self.duration, 
                                         steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1, namesuffix=self.suffix))
                 if self.twoways:
