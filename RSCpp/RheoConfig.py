@@ -17,7 +17,9 @@ def BuildSweep(minval, maxval, ppd, sort_type):
     numvals = int(np.ceil(ppd * np.log10(maxval / minval)) + 1)
     unique_vals = []
     for i in range(numvals):
-        unique_vals.append(minval * np.power(10, i * 1.0 / ppd))
+        cur_val = minval * np.power(10, i * 1.0 / ppd)
+        if cur_val <= maxval:
+            unique_vals.append(cur_val)
     res = []
     if (sort_type == 'ASC' or sort_type == 'ASCDESC'):
         res += unique_vals
