@@ -1,0 +1,23 @@
+9 INTERVALS (REPEATED 1x) - ESTIMATED DURATION: 670s
+STRAIN-CONTROLLED OSCILLATION : 01_GotoX [AX0; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 02_GotoY [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRESS RELAXATION : 03_Preshear [AX1; step: -1.5mm; step duration: 52s;  custom speed: 0.03mm/s; relative offset: 0; relative start: 0s; repeat 2x; no trigger (0); active]
+STRESS RELAXATION : 04_Stop [AX1; step: 0mm; step duration: 2s; relative offset: 0; relative start: 0s; repeat 1x; no trigger (0); active]
+CREEP : 05_Unload [AX1; step: -0.007N; step duration: 30s; relative offset: 0; motion duration: 30s; start: 0s; no trigger (0); no force calibration; open loop end action: CLOSELOOP; active]
+STRAIN-CONTROLLED OSCILLATION : 06_LinTest [AX1; amplitude: 0.003; period: 1s; relative offset: 0; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN CIRCLE : 07_Circle_CCW_Y+ [AX2; Radius: 0.003; Period: 2s; CCW; relative start pos: (0,0); phase: -1*pi/2; motion duration: 400s; start: 0s; KEYBOARD TRIGGER (1); active]
+STRAIN-CONTROLLED OSCILLATION : 08_HomeX [AX0; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+STRAIN-CONTROLLED OSCILLATION : 09_HomeY [AX1; amplitude: 0.003; period: 1s; absolute offset: 12; phase: 0rad; motion duration: 5s; start: 0s; cubic spline interpolation; no trigger (0); active]
+SAVE RESULTS IN FOLDER: F:\Fred\261126\05_Echoes_PreshY_Circles\05C_Amp0.01
+-------------------------------------------
+ID	Time	Type	Name	Force	Displacement	Speed	Period	Offset	RelOffset	Phase	Duration	StartTime	StartedOn	EndedOn	StartPos	EndPos	StartForce	EndForce	Trigger	Active	Axis	StrainControlled
+2	5.17437	0	01_GotoX	<err>	0.003	0.0188496	1	12	0	0	5	0	0.016919	5.15013	12	12	0.0200049	0.0126347	0	1	0	1
+3	10.3543	0	02_GotoY	<err>	0.003	0.0188496	1	12	0	0	5	0	5.20026	10.3269	12	12	-0.0258492	-0.0266884	0	1	1	1
+4	115.546	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	10.3809	115.493	12	12	-0.0278298	-0.029693	0	1	1	1
+4	220.751	2	03_Preshear	<err>	-1.5	-0.03	52	0	1	<err>	104	0	115.584	220.692	12	12	-0.0285852	-0.0297601	0	1	1	1
+5	223.902	2	04_Stop	<err>	0	<err>	2	0	1	<err>	2	0	220.785	223.871	12	12	-0.0292734	-0.0273766	0	1	1	1
+6	255.104	3	05_Unload	-0.007	<err>	<err>	30	0	1	<err>	30	0	223.937	255.055	12	11.8502	-0.0279809	0.00570696	0	1	1	0
+7	260.293	0	06_LinTest	<err>	0.003	0.0188496	1	0	1	0	5	0	255.126	260.265	11.8502	11.8503	0.00599231	0.00745262	0	1	1	1
+8	664.883	11	07_Circle_CCW_Y+	<err>	0.003	0.00942478	2	0	1	1.5708	400	0	264.688	664.836	-100	-100	-100	-100	1	1	2	1
+9	670.075	0	08_HomeX	<err>	0.003	0.0188496	1	12	0	0	5	0	664.91	670.05	12	12	-0.0205313	0.107921	0	1	0	1
+10	682.746	0	09_HomeY	<err>	0.003	0.0188496	1	12	0	0	5	0	670.102	682.715	11.8503	12	0.00476699	-0.028367	0	1	1	1
