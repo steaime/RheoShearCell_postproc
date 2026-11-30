@@ -114,7 +114,8 @@ def _choose_window(Window, npoints, NumPeriods):
     if NumPeriods <= half_width:
         warnings.warn('FTrheo: window {0} not applied to an analysis over {1} period(s): it spreads each harmonic '
                       'over +/-{2} bins, so the first harmonic (bin {1}) would mix with the mean, the drift and the '
-                      'other harmonics. Analyze at least {3} periods to use it.'.format(Window, NumPeriods, half_width, half_width+1),
+                      'other harmonics. Analyze at least {3} periods to use it, or use a narrower window '
+                      "('hann' works from 2 periods).".format(Window, NumPeriods, half_width, half_width+1),
                       WindowWarning, stacklevel=3)
         return None, None
     return w, half_width

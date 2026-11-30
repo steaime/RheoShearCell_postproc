@@ -90,6 +90,17 @@ a strain sweep), 2 for position steps, 3 for force steps, 11 for circles.
   G′ = Re G, G″ = Im G) and a dict with the harmonic amplitudes: `Fn[k]` = F_k/F₁, `F0` the mean force,
   and the full spectra `F_fft`, `x_fft` (amplitudes, DC term = mean). Phases are referred to the first
   sample of the analysis window. The input arrays are not modified.
+- **Window.** Before the transform, both signals are multiplied by a window (`Window` in `FTrheo`,
+  `FTanalysisRheology`, `CalcTimeDependentModuli`, `anal_params['Window']` in `BatchProcess`; default
+  `'blackmanharris'`, any `scipy.signal.get_window` name, `None` for no window). Without window, a drift of
+  r times the stress amplitude per period biases G* by about r/π, however many periods are analyzed;
+  Blackman-Harris removes 99.9% of this bias from 4 periods on (about 99.98% beyond 30), but makes random
+  noise on G* 1.42 times larger. It is therefore worth it when the drift per period exceeds about
+  2πσ/√(N P) (σ: noise per sample relative to the stress amplitude, N periods of P points).
+  Blackman-Harris is not applied on 3 periods or fewer (it would mix harmonics); for short steps use
+  `'hann'`, which works from 2 periods. From 8 periods, `FTrheo` compares the results with and without
+  window against the measured noise (`opt['WindowDiagnostics']`) and issues a `WindowWarning` when no
+  drift is detected. See `benchmarks/README.md`.
 - **Batch results.** `BatchProcess(..., anal_type='FT')` returns one row per step with the columns
   `AnalysisFuncs.FT_RESULT_COLUMNS`: `StartedOn, Amplitude, Period, Offset, F_amp, F_phase, x_amp, x_phase,
   G_abs, G_phase, G_real, G_imag, F0, OSR_Period, OSR_Amp`. Unless `anal_params['nperiods']` is given, each

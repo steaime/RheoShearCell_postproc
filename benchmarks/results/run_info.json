@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-30T15:34:09",
+  "host": "MMC-rheoDLS",
+  "python": "3.9.17 (main, Jul  5 2023, 21:22:06) [MSC v.1916 64 bit (AMD64)]",
+  "RSCpp": "0.1.0",
+  "commit": "c51d33e 2026-11-30 FTrheo: optional window against drift (default Blackman-Harris), with safeguards",
+  "numpy": "1.25.0",
+  "parameters": {
+    "P": 50,
+    "T": 2.0,
+    "G": [
+      0.9887710779360422,
+      0.14943813247359922
+    ],
+    "I3": 0.1,
+    "offset": 2.0,
+    "reps": 40,
+    "N": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      12,
+      16,
+      24,
+      32,
+      64,
+      128
+    ],
+    "r": [
+      0,
+      0.0001,
+      0.0003,
+      0.001,
+      0.003,
+      0.01,
+      0.03,
+      0.1
+    ],
+    "sigma": [
+      0,
+      0.01,
+      0.1,
+      0.3,
+      1.0
+    ],
+    "methods": [
+      "none",
+      "blackmanharris",
+      "hann",
+      "detrend"
+    ]
+  },
+  "runtime_s": 58.0
+}
