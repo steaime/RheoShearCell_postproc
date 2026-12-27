@@ -1,0 +1,12 @@
+01_rate_000a_POS.txt
+01_rate_001a_POS.txt
+01_rate_002a_POS.txt
+01_rate_003a_POS.txt
+01_rate_004a_POS.txt
+01_rate_005a_POS.txt
+02_rate2_000a_0000_POS.txt
+02_rate2_000a_0001_POS.txt
+02_rate2_001a_0000_POS.txt
+02_rate2_001a_0001_POS.txt
+02_rate2_002a_0000_POS.txt
+02_rate2_002a_0001_POS.txt

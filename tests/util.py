@@ -3,6 +3,10 @@
 tests/fixtures/<run>/ holds Config_Rheo.ini and expLog.txt copied from real runs
 (2D shear cell, carbopol experiments of Nov 2026), plus files.txt, the list of data files
 that the run wrote. Tests copy a run into a temporary folder and create those data files empty.
+
+tests/fixtures_simulated/<run>/ holds the same files, written by RheoDLS (version of Dec 2026) on a simulated
+controller, for what the real runs do not have: all the sweep orders, repeated protocols, one-file protocols.
+There files.txt is in the order in which the files were written.
 """
 import os
 import shutil
@@ -11,22 +15,24 @@ import numpy as np
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
 FIXTURE_RUNS = sorted(d for d in os.listdir(FIXTURES) if os.path.isdir(os.path.join(FIXTURES, d)))
+SIMULATED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures_simulated')
+SIMULATED_RUNS = sorted(d for d in os.listdir(SIMULATED) if os.path.isdir(os.path.join(SIMULATED, d)))
 
 DATA_HEADER = ['#', 'TIME', 'FPOS(0)', 'SF(0)', 'FPOS(1)', 'SF(1)', 'AIN(0)']
 
 
-def read_file_list(run):
-    with open(os.path.join(FIXTURES, run, 'files.txt')) as f:
+def read_file_list(run, root=FIXTURES):
+    with open(os.path.join(root, run, 'files.txt')) as f:
         return [line.strip() for line in f if line.strip()]
 
 
-def make_run_folder(run, parent):
+def make_run_folder(run, parent, root=FIXTURES):
     """Copy fixture `run` into `parent`, creating its data files empty. Returns the new folder."""
     dst = os.path.join(parent, run)
     os.makedirs(dst)
     for fname in ('Config_Rheo.ini', 'expLog.txt'):
-        shutil.copy(os.path.join(FIXTURES, run, fname), dst)
-    for name in read_file_list(run):
+        shutil.copy(os.path.join(root, run, fname), dst)
+    for name in read_file_list(run, root):
         open(os.path.join(dst, name), 'w').close()
     return dst
 

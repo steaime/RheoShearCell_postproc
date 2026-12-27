@@ -17,11 +17,12 @@ RC_INTSUFFIX_NEG = 'NEG'
 RC_INTTYPES = {}
 RC_AXIS_BOTH = 2  # axis ID of steps moving both axes (CIRCLE_POS), as written in expLog.txt
 EXPLOG_NA_VALUES = ['<err>']
+SWEEP_END_TOLERANCE = 1e-6  # RheoDLS runs a last point that is above the maximum by less than this fraction (rounding)
 
 def SweepPointCount(minval, maxval, ppd):
     """Number of points of a logarithmic sweep between minval and maxval with ppd points per decade."""
     minval, maxval = min(minval, maxval), max(minval, maxval)
-    return int(np.floor(ppd * np.log10(maxval / minval))+1)
+    return int(np.floor(ppd * np.log10(maxval * (1 + SWEEP_END_TOLERANCE) / minval))+1)
 
 def BuildSweep(minval, maxval, ppd, sort_type, duplicate_return=False):
     if minval > maxval:
@@ -32,7 +33,7 @@ def BuildSweep(minval, maxval, ppd, sort_type, duplicate_return=False):
     unique_vals = []
     for i in range(numvals):
         cur_val = minval * np.power(10, i * 1.0 / ppd)
-        if cur_val <= maxval:
+        if cur_val <= maxval * (1 + SWEEP_END_TOLERANCE):
             unique_vals.append(cur_val)
     res = []
     if (sort_type == 'ASC' or sort_type == 'ASCDESC'):
@@ -330,6 +331,12 @@ class RheoProtocol():
         self.axID = config.getint('EXPERIMENT', 'AxisID', fallback=0)
         self.outfolder = config.get('EXPERIMENT', 'OutFolder', fallback='')
         self.procRepTimes = config.getint('EXPERIMENT', 'ProcRepeatTimes', fallback=1)
+        def_reptimes = config.getint('EXPERIMENT', 'RepeatTimes', fallback=1)
+        # format = 2: one protocol for the motion and the images (RheoSALS). NumCycles is the old ProcRepeatTimes,
+        # Rheo_RepeatTimes repeats the motion inside each repeat of the interval, an interval without Type has images only
+        one_file = config.getint('EXPERIMENT', 'format', fallback=1) == 2
+        if one_file:
+            self.procRepTimes = config.getint('EXPERIMENT', 'NumCycles', fallback=self.procRepTimes)
         int_indices = sorted(int(s[len(RC_INTERVAL_PREFIX):]) for s in config.sections()
                              if re.fullmatch(RC_INTERVAL_PREFIX + r'\d+', s))
 
@@ -338,12 +345,16 @@ class RheoProtocol():
             for i in int_indices:
                 strsec = RC_INTERVAL_PREFIX + str(i)
                 if strsec in config.sections():
+                    cur_type = config.get(strsec, 'Type', fallback='').strip().upper()
+                    if one_file and cur_type == '':
+                        continue
                     cur_name = str(i).zfill(2) + '_' + config[strsec]['Name']
                     cur_active = config.getboolean(strsec, 'Active', fallback=1)
                     cur_ax = config.getint(strsec, 'AxisID', fallback=self.axID)
-                    cur_type = config.get(strsec, 'Type', fallback='')
                     cur_endaction = config.get(strsec, 'EndAction', fallback='NONE')
-                    cur_reptimes = config.getint(strsec, 'RepeatTimes', fallback=1)
+                    cur_reptimes = config.getint(strsec, 'RepeatTimes', fallback=1 if one_file else def_reptimes)
+                    if one_file:
+                        cur_reptimes *= config.getint(strsec, 'Rheo_RepeatTimes', fallback=1)
                     cur_offset = config.getfloat(strsec, 'Offset', fallback=-1.0)
                     cur_osrtype = config.get(strsec, 'OSR_Type', fallback='')
                     if cur_osrtype == 'OSCILL_POS':
@@ -360,12 +371,12 @@ class RheoProtocol():
                         if cur_type == 'OSCILL_POS':
                             cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
                             cur_period = config.getfloat(strsec, 'Period', fallback=-1.0)
-                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp,
+                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name, namesuffix=cur_namesuff, amplitude=cur_amp,
                                                                period=cur_period, offset=cur_offset, reptimes=cur_reptimes))
                         elif cur_type == 'OSCILL_FORCE':
                             cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
                             cur_period = config.getfloat(strsec, 'Period', fallback=-1.0)
-                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp,
+                            self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, filename=cur_name, namesuffix=cur_namesuff, amplitude=cur_amp,
                                                                period=cur_period, reptimes=cur_reptimes))
                         elif cur_type == 'CIRCLE_POS':
                             # circle in the XY plane: Amplitude is the radius, both axes move (axis ID 2 in expLog.txt)
@@ -373,14 +384,14 @@ class RheoProtocol():
                             cur_period = config.getfloat(strsec, 'Period', fallback=-1.0)
                             cur_phase = config.getfloat(strsec, 'Phase', fallback=0.0)
                             cur_cw = config.getboolean(strsec, 'Clockwise', fallback=False)
-                            self.intervals.append(RheoInterval(cur_type, AxID=RC_AXIS_BOTH, Active=cur_active, OSR=cur_osr, filename=cur_name+cur_namesuff, amplitude=cur_amp,
+                            self.intervals.append(RheoInterval(cur_type, AxID=RC_AXIS_BOTH, Active=cur_active, OSR=cur_osr, filename=cur_name, namesuffix=cur_namesuff, amplitude=cur_amp,
                                                                period=cur_period, offset=cur_offset, reptimes=cur_reptimes, phase=cur_phase, clockwise=cur_cw))
                         elif cur_type == 'SWEEP_FREQ':
                             cur_amp = config.getfloat(strsec, 'Amplitude', fallback=-1.0)
-                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=0.0))
+                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=1))
                             min_freq = config.getfloat(strsec, 'MinFreq', fallback=-1.0)
                             max_freq = config.getfloat(strsec, 'MaxFreq', fallback=-1.0)
-                            cur_sort = config.get(strsec, 'FreqSort', fallback='ASC')
+                            cur_sort = config.get(strsec, 'FreqSort', fallback='DESC')
                             self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, namebase=cur_name, amplitude=cur_amp, 
                                                                 minfreq=min_freq, maxfreq=max_freq, ppd=cur_ppd, sort=cur_sort, 
                                                                 offset=cur_offset, reptimes=cur_reptimes, namesuffix=cur_namesuff))
@@ -388,7 +399,7 @@ class RheoProtocol():
                         elif cur_type == 'SWEEP_STRAIN':
                             cur_freq = config.getfloat(strsec, 'AngularFrequency', fallback=-1.0)
                             cur_period = 2*np.pi/cur_freq
-                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=0.0))
+                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=1))
                             min_amp = config.getfloat(strsec, 'MinAmplitude', fallback=-1.0)
                             max_amp = config.getfloat(strsec, 'MaxAmplitude', fallback=-1.0)
                             cur_sort = config.get(strsec, 'AmpSort', fallback='ASC')
@@ -398,7 +409,7 @@ class RheoProtocol():
                         elif cur_type == 'SWEEP_STRESS':
                             cur_freq = config.getfloat(strsec, 'AngularFrequency', fallback=-1.0)
                             cur_period = 2*np.pi/cur_freq
-                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=0.0))
+                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=1))
                             min_amp = config.getfloat(strsec, 'MinAmplitude', fallback=-1.0)
                             max_amp = config.getfloat(strsec, 'MaxAmplitude', fallback=-1.0)
                             cur_sort = config.get(strsec, 'AmpSort', fallback='ASC')
@@ -414,9 +425,9 @@ class RheoProtocol():
                         elif cur_type == 'SWEEP_RATE':
                             cur_minrate = config.getfloat(strsec, 'MinShearRate', fallback=-1.0)
                             cur_maxrate = config.getfloat(strsec, 'MaxShearRate', fallback=-1.0)
-                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=0.0))
-                            cur_sort = config.get(strsec, 'RateSort', fallback='ASC')
-                            cur_runsperrate = int(config.getfloat(strsec, 'RunsPerShearRate', fallback=0.0))
+                            cur_ppd = int(config.getfloat(strsec, 'PointsPerDecade', fallback=1))
+                            cur_sort = config.get(strsec, 'RateSort', fallback='DESC')
+                            cur_runsperrate = int(config.getfloat(strsec, 'RunsPerShearRate', fallback=1))
                             cur_totstrain = config.getfloat(strsec, 'TotalStrain', fallback=-1.0)
                             cur_revafter = config.getboolean(strsec, 'ReverseAfter', fallback=1)
                             self.intervals.append(RheoInterval(cur_type, AxID=cur_ax, Active=cur_active, OSR=cur_osr, namebase=cur_name, minrate=cur_minrate, 
@@ -443,7 +454,7 @@ class RheoProtocol():
                                                                duration=cur_dur, steptime=cur_stept, rectime=cur_rect, twoways=cur_revafter, reptimes=cur_reptimes, namesuffix=cur_namesuff))
 
                         else:
-                            logging.error('unknown measure type ' + str(config[strsec]['Type']) + ' in section ' + str(strsec) +
+                            logging.error('unknown measure type ' + str(cur_type) + ' in section ' + str(strsec) +
                                           ': interval skipped, its expLog rows will have no data file')
             for cur_int in self.intervals[first_new:]:
                 cur_int.proc_rep = repidx
@@ -667,6 +678,12 @@ class RheoInterval():
         return str_res
 
     def unpackIntervals(self, fext='.txt'):
+        """Splits the interval into the single motions, in the order in which RheoDLS runs them, each with its data file.
+
+        The names are those of the program:
+        - sweeps run the maximum twice with ASCDESC, and the minimum once with DESCASC
+        - self.suffix (_1, _2...: repeat of the whole protocol) is the last part of the name
+        """
         res = []
         if (self.type == 'OSCILL_POS'):
             for j in range(self.reptimes):
@@ -675,7 +692,7 @@ class RheoInterval():
                 else:
                     cur_name = self.namebase + self.suffix + fext
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name, 
-                                                amplitude=self.amplitude, period=self.period, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                                                amplitude=self.amplitude, period=self.period, offset=self.offset, reptimes=1))
         elif (self.type == 'CIRCLE_POS'):
             for j in range(self.reptimes):
                 if self.reptimes > 1:
@@ -684,7 +701,7 @@ class RheoInterval():
                     cur_name = self.namebase + self.suffix + fext
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name,
                                                 amplitude=self.amplitude, period=self.period, offset=self.offset, reptimes=1,
-                                                phase=self.phase, clockwise=self.clockwise, namesuffix=self.suffix))
+                                                phase=self.phase, clockwise=self.clockwise))
         elif (self.type == 'OSCILL_FORCE'):
             for j in range(self.reptimes):
                 if self.reptimes > 1:
@@ -692,14 +709,14 @@ class RheoInterval():
                 else:
                     cur_name = self.namebase + self.suffix + fext
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_name,
-                                                amplitude=self.amplitude, period=self.period, reptimes=1, namesuffix=self.suffix))
+                                                amplitude=self.amplitude, period=self.period, reptimes=1))
         elif (self.type == 'SWEEP_FREQ'):
-            all_freq = BuildSweep(self.minfreq, self.maxfreq, self.ppd, self.sort, duplicate_return=False)
+            all_freq = BuildSweep(self.minfreq, self.maxfreq, self.ppd, self.sort, duplicate_return=(self.sort=='ASCDESC'))
             for j in range(self.reptimes):
                 for i in range(len(all_freq)):
                     cur_freq = all_freq[i]
                     cur_period = 2*np.pi/cur_freq
-                    res.append(RheoInterval('OSCILL_POS', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + fext, amplitude=self.amplitude, period=cur_period, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                    res.append(RheoInterval('OSCILL_POS', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + self.suffix + fext, amplitude=self.amplitude, period=cur_period, offset=self.offset, reptimes=1))
         elif (self.type == 'SWEEP_STRAIN'):
             cur_period = 2*np.pi/self.freq
             if self.sort=='DESCASC':
@@ -711,14 +728,14 @@ class RheoInterval():
             for j in range(self.reptimes):
                 for i in range(len(all_amp)):
                     cur_amp = all_amp[i]
-                    res.append(RheoInterval('OSCILL_POS', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + fext, amplitude=cur_amp, period=cur_period, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                    res.append(RheoInterval('OSCILL_POS', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + self.suffix + fext, amplitude=cur_amp, period=cur_period, offset=self.offset, reptimes=1))
         elif (self.type == 'SWEEP_STRESS'):
             cur_period = 2*np.pi/self.freq
-            all_amp = BuildSweep(self.minamp, self.maxamp, self.ppd, self.sort)
+            all_amp = BuildSweep(self.minamp, self.maxamp, self.ppd, self.sort, duplicate_return=(self.sort=='ASCDESC'))
             for j in range(self.reptimes):
                 for i in range(len(all_amp)):
                     cur_amp = all_amp[i]
-                    res.append(RheoInterval('OSCILL_FORCE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + fext, amplitude=cur_amp, period=cur_period, reptimes=1, namesuffix=self.suffix))
+                    res.append(RheoInterval('OSCILL_FORCE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=self.namebase + '_' + str(i).zfill(RC_INTERVAL_IDLEN) + chr(j+97) + self.suffix + fext, amplitude=cur_amp, period=cur_period, reptimes=1))
         elif (self.type == 'STEP_RATE'):
             for j in range(self.reptimes):
                 if (self.reptimes > 1):
@@ -731,10 +748,10 @@ class RheoInterval():
                 if self.twoways or self.naming_version >= 202606:
                     cur_fname_asc += '_'+RC_INTSUFFIX_POS
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=cur_fname, filename=cur_fname_asc+self.suffix+fext, rate=self.rate, strain=self.strain, 
-                                        twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                                        twoways=False, offset=self.offset, reptimes=1))
                 if self.twoways:
                     res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=cur_fname, filename=cur_fname+'_'+RC_INTSUFFIX_NEG+self.suffix+fext, rate=self.rate, 
-                                            strain=self.strain, twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                                            strain=self.strain, twoways=False, offset=self.offset, reptimes=1))
         elif (self.type == 'STEP_POS'):
             for j in range(self.reptimes):
                 if (self.reptimes > 1):
@@ -745,10 +762,10 @@ class RheoInterval():
                 if self.twoways or self.naming_version >= 202606:
                     cur_fname_asc += '_'+RC_INTSUFFIX_POS
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname_asc+self.suffix+fext, amplitude=self.amplitude, duration=self.duration, 
-                                        twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                                        twoways=False, offset=self.offset, reptimes=1))
                 if self.twoways:
                     res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_NEG+self.suffix+fext, amplitude=self.amplitude, 
-                                            duration=self.duration, twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                                            duration=self.duration, twoways=False, offset=self.offset, reptimes=1))
         elif (self.type == 'STEP_FORCE'):
             for j in range(self.reptimes):
                 if (self.reptimes > 1):
@@ -759,13 +776,13 @@ class RheoInterval():
                 if self.twoways or self.naming_version >= 202606:
                     cur_fname_asc += '_'+RC_INTSUFFIX_POS
                 res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname_asc+self.suffix+fext, amplitude=self.amplitude, duration=self.duration, 
-                                        steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1, namesuffix=self.suffix))
+                                        steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1))
                 if self.twoways:
                     res.append(RheoInterval(self.type, self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_NEG+self.suffix+fext, amplitude=self.amplitude, 
-                                            duration=self.duration, steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1, namesuffix=self.suffix))
+                                            duration=self.duration, steptime=self.steptime, rectime=self.recoverytime, twoways=False, reptimes=1))
 
         elif (self.type == 'SWEEP_RATE'):
-            all_rates = BuildSweep(self.minrate, self.maxrate, self.ppd, self.sort)
+            all_rates = BuildSweep(self.minrate, self.maxrate, self.ppd, self.sort, duplicate_return=(self.sort=='ASCDESC'))
             for j in range(self.reptimes):
                 for i in range(len(all_rates)):
                     for k in range(self.runsperrate):
@@ -773,13 +790,15 @@ class RheoInterval():
                         if self.runsperrate > 1:
                              cur_fname += '_' + str(k).zfill(RC_INTERVAL_REPLEN)
                         if self.twoways:
-                            res.append(RheoInterval('STEP_RATE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_POS+fext, rate=all_rates[i], strain=self.strain, 
-                                                    twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
-                            res.append(RheoInterval('STEP_RATE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_NEG+fext, rate=all_rates[i], 
-                                                    strain=self.strain, twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                            res.append(RheoInterval('STEP_RATE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_POS+self.suffix+fext, rate=all_rates[i], strain=self.strain, 
+                                                    twoways=False, offset=self.offset, reptimes=1))
+                            res.append(RheoInterval('STEP_RATE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+'_'+RC_INTSUFFIX_NEG+self.suffix+fext, rate=all_rates[i], 
+                                                    strain=self.strain, twoways=False, offset=self.offset, reptimes=1))
                         else:
-                            res.append(RheoInterval('STEP_RATE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+fext, rate=all_rates[i], strain=self.strain, 
-                                                    twoways=False, offset=self.offset, reptimes=1, namesuffix=self.suffix))
+                            if self.naming_version >= 202606:
+                                cur_fname += '_'+RC_INTSUFFIX_POS
+                            res.append(RheoInterval('STEP_RATE', self.axID, self.active, self.OSR, namebase=self.namebase, filename=cur_fname+self.suffix+fext, rate=all_rates[i], strain=self.strain, 
+                                                    twoways=False, offset=self.offset, reptimes=1))
         else:
             raise ValueError('RheoInterval type ' + str(self.type) + ' not recognized')
         return res

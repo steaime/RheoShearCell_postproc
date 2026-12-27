@@ -40,6 +40,20 @@ class TestColumns(unittest.TestCase):
         self.assertEqual(iof.ResolveColumns(self.legacy, 'auto', axis=0), (1, 2, 6))
         self.assertEqual(iof.ResolveColumns(self.legacy, 'auto', axis=1), (1, 5, 6))
 
+    def test_auto_columns_with_motor_current(self):
+        both = ['TIME', 'FPOS(0)', 'FVEL(0)', 'S_I(0)', 'FPOS(1)', 'FVEL(1)', 'S_I(1)', 'SF(0)', 'SF(1)']
+        for names, expected in ((both, ((1, 2, 8), (1, 5, 9), (1, 2, 8, 5, 9))), (both[:-2], None)):
+            fname = os.path.join(self.tmp.name, '03_Current.txt')
+            with open(fname, 'w') as f:
+                f.write('#\t' + '\t'.join(names) + '\n0' + ''.join('\t{0}'.format(i + 1) for i in range(len(names))) + '\n')
+            for axis in (0, 1, 2):
+                if expected is None:
+                    # neither the current nor another column can be taken for the force
+                    with self.assertRaises(ValueError):
+                        iof.ResolveColumns(fname, 'auto', axis=axis)
+                else:
+                    self.assertEqual(iof.ResolveColumns(fname, 'auto', axis=axis), expected[axis])
+
     def test_named_columns(self):
         self.assertEqual(iof.ResolveColumns(self.fname, ('TIME', 'sf(1)', 6)), (1, 5, 6))
         self.assertEqual(iof.ResolveColumns(self.fname, 'AIN(0)'), 6)

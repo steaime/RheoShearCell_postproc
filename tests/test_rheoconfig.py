@@ -29,6 +29,16 @@ class TestBuildSweep(unittest.TestCase):
         self.assertEqual(rc.SweepPointCount(1, 50, 5), 9)
         self.assertEqual(len(rc.BuildSweep(1, 50, 5, 'ASC')), 9)
 
+    def test_last_point_is_not_lost(self):
+        # without a tolerance, rounding loses the maximum of these sweeps, which the program runs
+        for minval, maxval, ppd in [(0.00011, 0.011, 1), (0.00011, 0.011, 10), (0.0007, 0.7, 5), (0.012, 1.2, 10), (0.1, 100, 6)]:
+            with self.subTest(minval=minval, maxval=maxval, ppd=ppd):
+                n_steps = int(round(ppd * np.log10(maxval / minval)))
+                self.assertEqual(rc.SweepPointCount(minval, maxval, ppd), n_steps + 1)
+                sweep = rc.BuildSweep(minval, maxval, ppd, 'DESC')
+                self.assertEqual(len(sweep), n_steps + 1)
+                self.assertAlmostEqual(sweep[0] / maxval, 1)
+
     def test_interval_count_matches_sweep(self):
         for minamp, maxamp, ppd in [(0.012, 1.2, 10), (1, 50, 5), (0.01, 0.5, 7)]:
             interval = rc.RheoInterval('SWEEP_STRAIN', AxID=1, namebase='05_X', freq=1.0, minamp=minamp, maxamp=maxamp,
@@ -148,6 +158,48 @@ class TestFixtureRuns(unittest.TestCase):
                     dup = interval.Copy()
                     self.assertIsNot(dup, interval)
                     self.assertEqual(dup.__dict__, interval.__dict__)
+
+
+class TestSimulatedRuns(unittest.TestCase):
+    """Runs of RheoDLS on a simulated controller: the files expected are those that the program wrote."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.protocols = {run: rc.RheoProtocol(util.make_run_folder(run, cls.tmp.name, root=util.SIMULATED), strict=True)
+                         for run in util.SIMULATED_RUNS}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_files_in_order(self):
+        for run, prot in self.protocols.items():
+            with self.subTest(run=run):
+                self.assertEqual([os.path.basename(p) for p in prot.GetFullFilenames()], util.read_file_list(run, util.SIMULATED))
+
+    def test_explog_rows_match_files(self):
+        for run, prot in self.protocols.items():
+            with self.subTest(run=run):
+                self.assertEqual([os.path.basename(p) for p in prot.explogdata['FilePath']], util.read_file_list(run, util.SIMULATED))
+
+    def test_values_of_each_file(self):
+        # amplitude, period and speed that the protocol gives to a file are those that the program wrote in its row
+        for run, prot in self.protocols.items():
+            for interval, (_, row) in zip(prot.UnpackedIntervals(), prot.explogdata.iterrows()):
+                with self.subTest(run=run, file=interval.filename):
+                    if interval.type == 'STEP_RATE':
+                        self.assertAlmostEqual(abs(row['Speed']) / interval.rate, 1, places=3)
+                    elif interval.type in ('OSCILL_POS', 'OSCILL_FORCE'):
+                        amplitude = row['Displacement' if interval.type == 'OSCILL_POS' else 'Force']
+                        self.assertAlmostEqual(amplitude / interval.amplitude, 1, places=3)
+                        self.assertAlmostEqual(row['Period'] / interval.period, 1, places=3)
+
+    def test_repnum(self):
+        for run, n_rep in (('Sweeps', 2), ('OneFileProtocol', 2), ('OneWaySweeps', 1), ('MissingKeys', 1)):
+            with self.subTest(run=run):
+                rep = self.protocols[run].explogdata['RepNum'].values
+                self.assertEqual(rep.tolist(), np.repeat(np.arange(n_rep), len(rep) // n_rep).tolist())
 
 
 class TestExpLogProblems(unittest.TestCase):

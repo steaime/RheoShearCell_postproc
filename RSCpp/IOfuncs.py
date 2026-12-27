@@ -14,6 +14,9 @@ AXIS_COLUMN_NAMES = {0: ('TIME', 'FPOS(0)', 'SF(0)'),
 # Columns used by older files, whose header has none of the names above:
 # time, position, force (position of axis 1 in column 5, force always in column 6)
 LEGACY_AXIS_COLUMNS = {0: (1, 2, 6), 1: (1, 5, 6)}
+# Files written by the version of RheoDLS of 23 December 2026 have the current of the motors S_I (in A), but not the force SF.
+# SF = S_I * full-scale force / full-scale current of the motor controller. Later versions write both
+FORCE_PER_CURRENT = {0: 69.0 / 10.0, 1: 2.2 / 2.9}
 
 
 def ReadHeader(fname, comments='#', delimiter='\t'):
@@ -38,7 +41,8 @@ def ResolveColumns(fname, usecols, axis=0):
     fname :   data file; its header line is used to look up column names
     usecols : - None: all columns
               - 'auto': the columns of AXIS_COLUMN_NAMES[axis], looked up in the header.
-                If the header does not have them (older file format), LEGACY_AXIS_COLUMNS[axis]
+                If the header does not have them (older file format), LEGACY_AXIS_COLUMNS[axis].
+                ValueError if the file has the motor current S_I and not the force (see FORCE_PER_CURRENT)
               - an int or a column name: a single column
               - a sequence mixing ints and column names (case insensitive)
     axis :    axis ID, only used with usecols='auto'
@@ -51,6 +55,10 @@ def ResolveColumns(fname, usecols, axis=0):
         upper = [h.upper() for h in header] if header is not None else []
         if all(n in upper for n in names):
             return tuple(upper.index(n) for n in names)
+        current = [n.replace('SF(', 'S_I(') for n in names]
+        if all(n in upper for n in current):
+            factors = ', '.join('{0:.4g} for axis {1}'.format(f, ax) for ax, f in FORCE_PER_CURRENT.items() if 'S_I({0})'.format(ax) in current)
+            raise ValueError('File {0} has the motor current S_I and not the force SF: pass usecols={1} and multiply the current by {2}'.format(fname, tuple(current), factors))
         if axis not in LEGACY_AXIS_COLUMNS:
             raise ValueError('File {0} has no header with columns {1}: pass usecols explicitly'.format(fname, names))
         logging.debug('File {0}: no {1} columns in header, using legacy columns {2}'.format(fname, names, LEGACY_AXIS_COLUMNS[axis]))
